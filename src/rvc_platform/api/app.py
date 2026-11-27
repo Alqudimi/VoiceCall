@@ -14,9 +14,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from rvc_platform import __version__
-from rvc_platform.api.routes import conversion, models, optimizer, realtime, system, training, tunnel
+from rvc_platform.api.routes import conversion, huggingface, models, optimizer, realtime, system, training, tunnel
 from rvc_platform.application.conversion_service import ConversionService
 from rvc_platform.application.hf_model_service import HuggingFaceModelService
+from rvc_platform.application.hf_unit import HFUnit
 from rvc_platform.application.metrics import MetricsCollector
 from rvc_platform.application.model_service import ModelService
 from rvc_platform.application.realtime_service import RealtimeService
@@ -129,6 +130,9 @@ def create_app() -> FastAPI:
     # env-driven HuggingFace default voice model (eng7mi/Iraqi-v3 by default):
     # downloads on first boot and becomes the engine's default loaded model.
     hf_model_service = HuggingFaceModelService(model_service, repository)
+    # HuggingFace unit (v2.1): inventory + cards + push/pull + environment
+    # adapters for the whole project — shares the local model repository.
+    hf_unit = HFUnit(repository=repository)
     conversion_service = ConversionService(
         inference_engine, audio_engine, config.conversion,
         engine_cfg=config.engine,               # f0_method default knob
@@ -201,6 +205,7 @@ def create_app() -> FastAPI:
         "audio": audio_engine,
         "models": model_service,
         "huggingface": hf_model_service,
+        "hf_unit": hf_unit,
         "conversion": conversion_service,
         "training": training_service,
         "optimizer": optimizer_service,
@@ -231,6 +236,7 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(system.router)
+    app.include_router(huggingface.router)
     app.include_router(models.router)
     app.include_router(conversion.router)
     app.include_router(training.router)

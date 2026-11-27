@@ -349,7 +349,7 @@ export function postFormWithProgress(path, formData, onProgress, options = {}) {
  * whether to keep their polling fallback alive.
  */
 const SSE_EVENTS = ["hello", "system", "training", "optimizer", "hf",
-  "assets", "tunnel", "metrics", "system.metrics"];
+  "assets", "tunnel", "metrics", "system.metrics", "hf.unit.job"];
 
 export function openEvents() {
   if (typeof EventSource === "undefined") return { close() {} };

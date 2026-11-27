@@ -708,6 +708,46 @@ token/password/secret يستبدل بعلامة). قراءة فقط.
 حقلا نموذج اختياريان إضافيان: `formant_shift` و`auto_pitch` —
 كان المحرك يدعمهما دون تعريضهما.
 
+## 9.6 وحدة HuggingFace — `/api/hf/unit/*` (v2.1، تراكمية)
+
+> الوحدة المركزية لإعداد كل أصول المشروع (نماذج/بيانات/توثيقات/أمثلة/إعدادات)
+> ورفعها إلى مستودعات HuggingFace ومزامنتها عكسياً إلى كل البيئات.
+> الدليل الكامل: `HF_UNIT_AR.md`.
+
+| الطريقة والمسار | الوظيفة |
+|---|---|
+| `GET /api/hf/unit/status` | حالة الوحدة: `token_configured` (علم فقط — التوكن لا يُعاد أبداً)، البيئة المكتشفة، المجلدات، آخر مهمة |
+| `GET /api/hf/unit/assets` | جرد الأصول بالفئات الخمس من آخر فحص |
+| `POST /api/hf/unit/assets/scan` | إعادة فحص كاملة الآن |
+| `GET /api/hf/unit/adapters` | ملخص البيئات الخمس + المكتشفة |
+| `GET /api/hf/unit/adapters/{env}?repo_id=` | دليل بيئة كامل بالأوامر المعرّضة بمعرّف المستودع (404 لبيئة غير معروفة) |
+| `POST /api/hf/unit/verify` | فحص التوكن عبر whoami — يعيد `username` و`token_role` وصلاحية الكتابة |
+| `POST /api/hf/unit/cards` | توليد بطاقة: `{"kind": "model"\|"dataset"\|"repo", "name"}` → نص البطاقة |
+| `POST /api/hf/unit/push` | `{repo_id, targets, private, dry_run, checksums, separate_dataset_repo}` |
+| `POST /api/hf/unit/pull` | `{repo_id, targets, env, dest}` — مهمة مزامنة خلفية |
+| `GET /api/hf/unit/jobs` | آخر 20 مهمة بحالاتها وتقدمها |
+| `GET /api/hf/unit/remote?repo_id=&repo_type=` | عرض ملفات مستودع بعيد بدون تنزيل |
+
+**أمثلة:**
+
+```bash
+# محاكاة رفع كامل بدون شبكة ولا توكن
+curl -X POST $API/api/hf/unit/push -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"repo_id": "myuser/VoiceCall-assets", "targets": "all", "dry_run": true}'
+
+# توليد بطاقة نموذج
+curl -X POST $API/api/hf/unit/cards -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"kind": "model", "name": "iraqi_voice"}'
+
+# دليل كاغل بأوامر معرّضة
+curl "$API/api/hf/unit/adapters/kaggle?repo_id=myuser/VoiceCall-assets" -H "Authorization: Bearer $TOKEN"
+```
+
+**الأكواد:** 422 لمدخلات غير صالحة · 400 لغياب التوكن عند عمل فعلي · 202 لمهمة
+أخرى تعمل · أخطاء المهام في `job.error`. **البث الحي:** كل تحديث مهمة يُنشر
+بموضوع `hf.unit.job` على `GET /api/events` (نفس آلية المقاييس).
+
 ## 10. سيناريو كامل بالـcurl (من الصفر إلى تحويل)
 
 ```bash

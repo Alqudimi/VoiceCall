@@ -22,6 +22,7 @@ import optimizer from "./views/optimizer.js";
 import sessions from "./views/sessions.js";
 import realtime from "./views/realtime.js";
 import training from "./views/training.js";
+import hf from "./views/hf.js";
 import settings from "./views/settings.js";
 import guide from "./views/guide.js";
 
@@ -58,6 +59,7 @@ const GROUPS = [
     label: "النظام",
     routes: [
       { id: "training", label: "التدريب", view: training },
+      { id: "hf", label: "وحدة HuggingFace", view: hf },
       { id: "settings", label: "الإعدادات", view: settings },
       { id: "guide", label: "الدليل", view: guide },
     ],
