@@ -7,6 +7,7 @@ import {
   get, post, getText, toast, el, clear, icon, setBusy,
   TRAIN_STATES, fmtNum, fmtPct, fmtTime, fmtMB, clamp,
 } from "../api.js";
+import { lineChart, chartShell } from "../charts.js";
 
 export default { mount };
 
@@ -119,6 +120,7 @@ async function mount(root) {
   }
 
   function cleanup() {
+    if (lossChart) { try { lossChart.destroy(); } catch { } lossChart = null; }
     if (state.prepareTimer) clearInterval(state.prepareTimer);
     if (state.monitorTimer) clearInterval(state.monitorTimer);
     if (state.logTimer) clearInterval(state.logTimer);
@@ -586,83 +588,44 @@ function renderLosses(state, ui, losses) {
 
 /* ------------------------------ chart ------------------------------ */
 
-function drawChart(canvas, history) {
+let lossChart = null;
+let lossCanvas = null;
+
+let lossShell = null;
+
+async function drawChart(canvas, history) {
   if (!canvas) return;
-  const dpr = window.devicePixelRatio || 1;
-  const width = canvas.clientWidth || canvas.width || 600;
-  const height = 220;
-  canvas.width = width * dpr;
-  canvas.height = height * dpr;
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
+  const n = Math.max(0, ...LOSS_KEYS.map((k) => history[k].length));
 
-  // frame + grid
-  ctx.strokeStyle = "#1f2b45";
-  ctx.lineWidth = 1;
-  for (let gy = 0; gy <= 4; gy++) {
-    const y = (height - 16) * gy / 4 + 8;
-    ctx.beginPath();
-    ctx.moveTo(34, y);
-    ctx.lineTo(width - 8, y);
-    ctx.stroke();
+  // first render: build the chart shell once, right after the card title
+  if (!lossShell || !lossShell.wrap.isConnected) {
+    const card = canvas.closest(".card") || canvas.parentElement;
+    if (card) {
+      lossShell = chartShell(230);
+      const title = card.querySelector(".card-title");
+      (title ? title : card).after(lossShell.wrap);
+      canvas.style.display = "none"; // keep the raw canvas node for parity
+    }
   }
+  if (!lossShell) return;
 
-  const n = Math.max(...LOSS_KEYS.map((k) => history[k].length));
   if (!n) {
-    ctx.fillStyle = "#6f7d9c";
-    ctx.font = "13px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("no loss history yet", width / 2, height / 2);
+    lossShell.setEmpty("لم تُسجَّل قيم خسارة بعد — ابدأ التدريب لرؤية المنحنيات");
     return;
   }
-
-  const norm = (k) => {
-    const arr = history[k];
-    if (!arr.length) return { lo: 0, hi: 1 };
-    let lo = Math.min(...arr);
-    let hi = Math.max(...arr);
-    if (hi === lo) { hi = lo + 1e-9; }
-    return { lo, hi };
-  };
-  const scales = {};
-  for (const k of LOSS_KEYS) scales[k] = norm(k);
-
-  const xAt = (i) => 34 + (width - 46) * (n > 1 ? i / (n - 1) : 0);
-  const yAt = (k, v) => {
-    const s = scales[k];
-    const f = clamp((v - s.lo) / (s.hi - s.lo), 0, 1);
-    return height - 16 - f * (height - 32);
-  };
-
-  for (const k of LOSS_KEYS) {
-    const arr = history[k];
-    if (!arr.length) continue;
-    ctx.strokeStyle = LOSS_COLORS[k];
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    arr.forEach((v, i) => {
-      const x = xAt(i);
-      const y = yAt(k, v);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    // endpoint marker
-    ctx.fillStyle = LOSS_COLORS[k];
-    ctx.beginPath();
-    ctx.arc(xAt(arr.length - 1), yAt(k, arr[arr.length - 1]), 2.4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // axis labels (normalized 0..1 per-series)
-  ctx.fillStyle = "#6f7d9c";
-  ctx.font = "10px monospace";
-  ctx.textAlign = "right";
-  for (let gy = 0; gy <= 4; gy++) {
-    const y = (height - 16) * (4 - gy) / 4 + 8;
-    ctx.fillText(String(gy / 4), 30, y + 3);
-  }
+  if (lossChart) { try { lossChart.destroy(); lossChart = null; } catch { /* noop */ } }
+  lossCanvas = lossShell.setCanvas();
+  const labels = Array.from({ length: n }, (_, i) => String(i + 1));
+  const datasets = LOSS_KEYS
+    .filter((k) => history[k].length)
+    .map((k) => ({
+      label: `${LOSS_AR[k] || k} (${k})`,
+      data: history[k],
+      color: LOSS_COLORS[k],
+    }));
+  lossChart = await lineChart(lossCanvas, labels, datasets, {
+    scales: { y: { beginAtZero: false } },
+  });
 }
 
 /* ------------------------------ runs list ------------------------------ */

@@ -65,6 +65,8 @@ async def convert(
     output_sample_rate: int | None = Form(None),
     denoise: bool | None = Form(None),
     normalize: bool | None = Form(None),
+    formant_shift: float | None = Form(None),
+    auto_pitch: bool | None = Form(None),
 ):
     svc = _svc(request)
     try:
@@ -84,6 +86,8 @@ async def convert(
             "output_sample_rate": output_sample_rate,
             "denoise": denoise,
             "normalize": normalize,
+            "formant_shift": formant_shift,
+            "auto_pitch": auto_pitch,
         }
     )
     try:
@@ -109,6 +113,8 @@ async def convert(
             "protect": settings.protect,
             "denoise": settings.denoise,
             "normalize": settings.normalize,
+            "formant_shift": getattr(settings, "formant_shift", 0.0),
+            "auto_pitch": getattr(settings, "auto_pitch", False),
         },
     )
 
@@ -120,10 +126,39 @@ def history(request: Request, limit: int = 50):
     return _svc(request)["conversion"].history(limit)
 
 
+@router.get("/history/paged")
+def history_paged(request: Request, limit: int = 25, offset: int = 0,
+                  search: str = "", sort: str = "recent"):
+    """Server-side paginated / searchable history for the analytics and
+    history views (the flat /history endpoint stays untouched for the CLI
+    and existing integrations).
+
+    sort: recent | oldest | slowest | fastest | longest | shortest
+    """
+    limit = max(1, min(limit, 100))
+    offset = max(0, offset)
+    return _svc(request)["conversion"].history_paged(
+        limit=limit, offset=offset, search=search.strip(), sort=sort)
+
+
 @router.get("/results/{result_id}/download")
-def download_result(request: Request, result_id: str):
+def download_result(request: Request, result_id: str, download: int = 0):
     try:
         path = _svc(request)["conversion"].result_path(result_id)
     except ConversionError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return FileResponse(path, media_type="audio/wav", filename=path.name)
+    # inline (audio playback / <audio src>) vs attachment (file download)
+    if download:
+        return FileResponse(path, media_type="audio/wav", filename=path.name,
+                            headers={"Cache-Control": "no-store"})
+    return FileResponse(path, media_type="audio/wav",
+                        headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/results/{result_id}")
+def delete_result(request: Request, result_id: str):
+    """Remove one conversion result (.wav + .json metadata) from disk."""
+    deleted = _svc(request)["conversion"].delete_result(result_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="result not found")
+    return {"deleted": result_id}

@@ -22,6 +22,7 @@
 
 import {
   get, post, openRealtimeWS, toast, el, clear, icon, clamp, fmtNum, fmtMs, f0MethodSelect,
+  setUnloadGuard,
 } from "../api.js";
 import {
   WORKLET_CODE, RingHistory, JitterAdaptor, ConnQuality, QUALITY_LABELS,
@@ -239,6 +240,7 @@ async function mount(root) {
     if (state.reconnect.timer) { clearTimeout(state.reconnect.timer); state.reconnect.timer = null; }
     unbindKeyboard(state, ui);
     teardownSession(state, ui);
+    setUnloadGuard(""); // leaving the view is an explicit stop — no prompt needed
   }
   return cleanup;
 }
@@ -915,7 +917,7 @@ function setMuted(state, ui, muted) {
     ui.muteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
     ui.muteBtn.classList.toggle("muted", muted);
     ui.muteBtn.replaceChildren(
-      icon(muted ? "mic" : "mic", 14),
+      icon(muted ? "micOff" : "mic", 14),
       document.createTextNode(muted ? " إلغاء الكتم" : " كتم الميكروفون"),
     );
   }
@@ -1193,6 +1195,7 @@ function renderPlaybackAlert(state, ui) {
 
 async function startSession(state, ui) {
   if (state.phase === "connecting" || state.phase === "streaming") return;
+  setUnloadGuard("بث لحظي نشط — إغلاق الصفحة سيقطع المكالمة");
   const modelName = ui.model.value;
   if (!modelName) {
     toast("اختر نموذجًا يدعم f0 أولًا — أو نزّل النموذج الافتراضي من أعلى الصفحة.", "warn");
@@ -1628,6 +1631,7 @@ function fail(state, ui, message) {
 
 /** closes everything without touching the phase UI. */
 function teardownSession(state, ui) {
+  setUnloadGuard("");
   state.sessionId = (state.sessionId || 0) + 1;
   if (state._pushTimer) { clearTimeout(state._pushTimer); state._pushTimer = null; }
   state._pushQueued = false;

@@ -113,6 +113,13 @@ class ConversionService:
         without_ext = direct.with_suffix("")
         if without_ext.is_file() and without_ext.with_suffix(".wav").is_file():
             return without_ext.with_suffix(".wav")
+        # stem-only ids (history rows carry wav.stem as id): resolve to the
+        # sibling .wav so playback/downloads survive server restarts (the
+        # in-memory _results map only lives for the current process)
+        if direct.suffix != ".wav":
+            as_wav = direct.with_suffix(".wav")
+            if as_wav.is_file():
+                return as_wav
         raise ConversionError(f"result not found: {result_id}")
 
     # ------------------------------------------------------------------ history
@@ -123,12 +130,27 @@ class ConversionService:
         survives server restarts and process restarts; the in-memory map only
         accelerates lookups for the current process.
         """
+        return [row for _, row in self._history_rows(limit=limit)]
+
+    _SORTS = {
+        "recent": lambda row: row["created_at"],
+        "oldest": lambda row: -row["created_at"],
+        "slowest": lambda row: -(row.get("realtime_factor") or 0),
+        "fastest": lambda row: (row.get("realtime_factor") or 99),
+        "longest": lambda row: -(row.get("duration_s") or 0),
+        "shortest": lambda row: (row.get("duration_s") or 0),
+    }
+
+    def _history_rows(self, limit: int | None = None, search: str = "",
+                      sort: str = "recent") -> list[tuple[float, dict[str, Any]]]:
+        """(mtime, row) pairs newest-first, optionally filtered by search."""
         conv_dir = self.paths.conversions
-        rows: list[dict[str, Any]] = []
+        pairs: list[tuple[float, dict[str, Any]]] = []
         if not conv_dir.is_dir():
-            return rows
-        for wav in sorted(conv_dir.glob("*.wav"), key=lambda p: p.stat().st_mtime,
-                          reverse=True)[:limit]:
+            return pairs
+        needle = (search or "").lower().strip()
+        for wav in sorted(conv_dir.glob("*.wav"),
+                          key=lambda p: p.stat().st_mtime, reverse=True):
             meta_file = wav.with_suffix(".json")
             meta: dict[str, Any] = {}
             try:
@@ -137,7 +159,7 @@ class ConversionService:
             except (json.JSONDecodeError, OSError):
                 meta = {}
             st = wav.stat()
-            rows.append({
+            row = {
                 "id": wav.stem,
                 "file": wav.name,
                 "size_mb": round(st.st_size / (1024 * 1024), 2),
@@ -146,8 +168,69 @@ class ConversionService:
                 "duration_s": meta.get("duration_s"),
                 "processing_s": meta.get("processing_s"),
                 "realtime_factor": meta.get("realtime_factor"),
-            })
-        return rows
+            }
+            if needle and not self._row_matches(row, needle):
+                continue
+            pairs.append((st.st_mtime, row))
+            if limit is not None and len(pairs) >= limit:
+                break
+        key = self._SORTS.get(sort, self._SORTS["recent"])
+        if sort != "recent":
+            pairs.sort(key=lambda item: key(item[1]))
+        return pairs
+
+    @staticmethod
+    def _row_matches(row: dict[str, Any], needle: str) -> bool:
+        """Search across filename + stringified settings (case-insensitive)."""
+        if needle in row["file"].lower():
+            return True
+        settings = row.get("settings") or {}
+        for key, value in settings.items():
+            if needle in f"{key}={value}".lower():
+                return True
+        return False
+
+    def history_paged(self, limit: int = 25, offset: int = 0, search: str = "",
+                      sort: str = "recent") -> dict[str, Any]:
+        """Server-side pagination for the history / analytics views."""
+        # NOTE: search is applied across ALL rows before pagination, so the
+        # total reflects the filtered set (the glob cap is only a hard safety
+        # ceiling well above any realistic history size).
+        pairs = self._history_rows(limit=None, search=search, sort=sort)
+        total = len(pairs)
+        items = [row for _, row in pairs[offset:offset + limit]]
+        # aggregate stats over the filtered set (cheap: metadata only)
+        durations = [r.get("duration_s") or 0 for _, r in pairs]
+        rtfs = [r.get("realtime_factor") or 0 for _, r in pairs]
+        sizes = [r.get("size_mb") or 0 for _, r in pairs]
+        return {
+            "items": items,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "search": search,
+            "sort": sort,
+            "stats": {
+                "count": total,
+                "total_duration_s": round(sum(durations), 1),
+                "avg_rtf": round(sum(rtfs) / len(rtfs), 3) if rtfs else None,
+                "total_size_mb": round(sum(sizes), 1),
+            },
+        }
+
+    def delete_result(self, result_id: str) -> bool:
+        """Delete a conversion result + its metadata; False when missing."""
+        try:
+            path = self.result_path(result_id)
+        except ConversionError:
+            return False
+        try:
+            path.unlink(missing_ok=True)
+            path.with_suffix(".json").unlink(missing_ok=True)
+        except OSError:
+            return False
+        self._results.pop(_SAFE_ID.sub("_", result_id.strip()), None)
+        return True
 
     def _write_history_meta(self, result: ConversionResult) -> None:
         """Persist per-result metadata used by the history endpoint."""
@@ -162,6 +245,8 @@ class ConversionService:
                     "protect": result.settings.protect,
                     "denoise": result.settings.denoise,
                     "normalize": result.settings.normalize,
+                    "formant_shift": getattr(result.settings, "formant_shift", 0.0),
+                    "auto_pitch": getattr(result.settings, "auto_pitch", False),
                 },
                 "duration_s": round(result.duration_seconds, 3),
                 "processing_s": round(result.processing_seconds, 3),

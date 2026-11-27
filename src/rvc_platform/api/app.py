@@ -17,6 +17,7 @@ from rvc_platform import __version__
 from rvc_platform.api.routes import conversion, models, optimizer, realtime, system, training, tunnel
 from rvc_platform.application.conversion_service import ConversionService
 from rvc_platform.application.hf_model_service import HuggingFaceModelService
+from rvc_platform.application.metrics import MetricsCollector
 from rvc_platform.application.model_service import ModelService
 from rvc_platform.application.realtime_service import RealtimeService
 from rvc_platform.application.system_service import SystemService
@@ -45,6 +46,16 @@ class _AuthGuardMiddleware:
     ``RuntimeError: Response content longer than Content-Length``. A pure
     ASGI middleware short-circuits with a single, correctly framed response
     and never touches successful response bodies.
+
+    Token transport (both constant-time compared):
+    * ``Authorization: Bearer <token>`` header — the primary path for fetch/XHR.
+    * ``?token=<token>`` query parameter — REQUIRED fallback for browser
+      primitives that cannot set headers: ``EventSource`` (SSE), ``<audio>``
+      and ``<img>`` elements. Limited to GET/HEAD to keep the surface small.
+      The realtime WebSocket already uses the same pattern (close code 4401).
+      Trade-off (accepted, same as the WS): query strings may appear in
+      reverse-proxy access logs — rotate ``server.auth_token`` if that
+      matters for your deployment.
     """
 
     def __init__(self, app, auth) -> None:
@@ -65,12 +76,26 @@ class _AuthGuardMiddleware:
                         auth_header = value.decode("latin-1")
                         break
                 if not self.auth.check_header(auth_header):
-                    response = JSONResponse(
-                        {"detail": "missing or invalid bearer token"},
-                        status_code=401,
-                    )
-                    await response(scope, receive, send)
-                    return
+                    # query-string fallback (?token=…) for GET/HEAD browser
+                    # primitives (EventSource / <audio> / <img>) — same
+                    # constant-time comparison the WebSocket route uses.
+                    allowed = False
+                    if scope.get("method", "GET") in ("GET", "HEAD"):
+                        qs = scope.get("query_string", b"").decode("latin-1")
+                        for pair in qs.split("&"):
+                            if pair.startswith("token="):
+                                import urllib.parse
+
+                                candidate = urllib.parse.unquote(pair[6:])
+                                allowed = self.auth.check_token(candidate)
+                                break
+                    if not allowed:
+                        response = JSONResponse(
+                            {"detail": "missing or invalid bearer token"},
+                            status_code=401,
+                        )
+                        await response(scope, receive, send)
+                        return
         await self.app(scope, receive, send)
 
 
@@ -129,6 +154,21 @@ def create_app() -> FastAPI:
         inference_engine, profile, training_service, realtime_service, tunnel_service
     )
 
+    # time-series metrics (live monitor / analytics) — samples on a daemon
+    # thread and publishes every sample on the global event bus so the SSE
+    # stream (/api/events) pushes them to connected dashboards.
+    from rvc_platform.core.events import global_bus
+
+    metrics_collector = MetricsCollector(
+        system_service,
+        engine=inference_engine,
+        realtime=realtime_service,
+        training=training_service,
+        sample_s=5.0,
+        retention_s=24 * 3600,
+        on_sample=lambda sample: global_bus().publish("system.metrics", sample),
+    )
+
     token = config.server.effective_token(paths.logs / "auth.token") if config.server.auth_enabled else config.server.auth_token
     auth = TokenAuth(token, enabled=config.server.auth_enabled)
     if config.server.auth_enabled and config.server.auth_token == "":
@@ -169,6 +209,7 @@ def create_app() -> FastAPI:
         "processes": process_manager,
         "system": system_service,
         "auth": auth,
+        "metrics": metrics_collector,
     }
     app.state.services = state
 
@@ -216,6 +257,11 @@ def create_app() -> FastAPI:
 
     @app.on_event("startup")
     async def on_startup() -> None:
+        # live system metrics for the monitor view (daemon; degrades safely)
+        try:
+            metrics_collector.start()
+        except Exception:
+            logger.exception("metrics collector failed to start")
         # default voice model: download-if-missing + auto-load into the engine
         # (all failures degrade to a status the UI renders — never crash boot)
         try:
@@ -225,6 +271,10 @@ def create_app() -> FastAPI:
 
     @app.on_event("shutdown")
     async def on_shutdown() -> None:
+        try:
+            metrics_collector.stop()
+        except Exception:
+            pass
         try:
             tunnel_service.stop()
         except Exception:

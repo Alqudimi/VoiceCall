@@ -4,7 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b101c">
+  <meta name="description" content="استوديو الصوت العراقي — منصة تحويل الصوت RVC v2: تدريب، تحويل ملفات، بث لحظي، وتحسين ذكي لمعاملات الصوت.">
   <title>استوديو الصوت العراقي — Iraqi Voice Studio</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="apple-touch-icon" href="/static/favicon.svg">
+  <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="stylesheet" href="/static/css/app.css">
   <link rel="stylesheet" href="/static/css/optimizer.css">
 </head>
@@ -30,6 +35,9 @@
         <span class="chip" id="chip-engine" data-state="unknown" title="حالة محرك التحويل">
           <span class="chip-dot"></span><span class="chip-label">المحرك</span>
         </span>
+        <span class="chip" id="sse-state" data-state="unknown" title="حالة البث الحي للتحديثات">
+          <span class="chip-dot"></span><span class="chip-label">البث الحي</span>
+        </span>
         <a class="chip chip-btn" id="chip-token" href="#settings" title="إدارة رمز المصادقة">
           <span class="chip-dot"></span><span class="chip-label">الرمز</span>
         </a>
@@ -45,6 +53,12 @@
     <span>استوديو الصوت العراقي — واجهة تشغيل محلية لواجهة API الخاصة بمنصة RVC v2.</span>
     <span class="latin" id="footer-version">—</span>
   </footer>
+
+  <noscript>
+    <div style="padding:24px;text-align:center;font-family:Tahoma,sans-serif">
+      هذه الواجهة تحتاج تفعيل JavaScript للعمل — المنصة تعمل بالكامل عبر اتصال حي بالخادم المحلي.
+    </div>
+  </noscript>
 
   <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
   <div class="modal-root" id="modal-root"></div>

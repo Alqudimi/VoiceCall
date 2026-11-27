@@ -668,6 +668,46 @@ curl -s "$API/api/tunnel/logs?lines=40"
 
 ---
 
+## 9.5 واجهة لوحة التحكم v2 (تراكمية) — Dashboard v2 API
+
+> كل ما يلي **إضافي**: لا تغيير في أي نقطة قائمة. المصادقة كما في §1، مع قبول إضافي
+> لـ `?token=` في طلبات GET/HEAD فقط (تحتاجه عناصر `<audio>` و`EventSource` التي لا
+> تضع ترويسات — نفس نمط WebSocket في §6).
+
+### البث الحي — `GET /api/events` (SSE)
+اتصال `text/event-stream` واحد يدفع أحداثاً مسماة: `hello` (مرة عند الاتصال، فيها
+الإصدار وقائمة الأحداث) ثم `system` (كل ~2 ث) و`training` (كل ~3 ث أثناء النشاط)
+و`optimizer` (كل ~2 ث أثناء الجلسة) و`hf` (كل ~2.5 ث أثناء التنزيل) و`assets`
+و`tunnel` (عند التغيّر) و`metrics` (كل 5 ث). نبضات تعليق كل 15 ث. EventSource
+يعيد الاتصال تلقائياً.
+
+### المقاييس الزمنية — `GET /api/system/metrics?window_s=3600`
+عينات كل 5 ث (CPU/RAM/VRAM/قرص/محرك/جلسات بث/تدريب) لآخر `window_s` (حتى 24 ساعة).
+مع `?stats=1` يعيد إحصاءات الجامع + آخر عينة.
+
+### الإعداد الفعّال — `GET /api/system/config`
+الإعداد المُدمَج بعد كل الطبقات، **مع تمويه الأسرار** (أي مفتاح يحوي
+token/password/secret يستبدل بعلامة). قراءة فقط.
+
+### تحقق الرمز — `GET /api/auth/whoami`
+`{"auth_enabled": bool, "authenticated": true, "mode": "open"|"token"}`.
+
+### السجل المُرقّم — `GET /api/convert/history/paged?limit&offset&search&sort`
+`sort`: `recent|oldest|slowest|fastest|longest|shortest`. يعيد
+`{items, total, stats:{count,total_duration_s,avg_rtf,total_size_mb}}`. النقطة
+القديمة `/history` كما هي بلا تغيير.
+
+### حذف نتيجة — `DELETE /api/convert/results/{result_id}`
+يحذف الـ`.wav` و`.json` من القرص. 404 إن لم توجد.
+
+### فهرس مستقل — `POST /api/models/{name}/index` (multipart `file`)
+يقترن ملف FAISS `.index` بنموذج قائم (كان يصل سابقاً فقط عبر تنزيل HF أو تصدير
+التدريب). 400 لامتداد خاطئ، 404 لنموذج غير موجود.
+
+### حقول تحويل جديدة — `POST /api/convert`
+حقلا نموذج اختياريان إضافيان: `formant_shift` و`auto_pitch` —
+كان المحرك يدعمهما دون تعريضهما.
+
 ## 10. سيناريو كامل بالـcurl (من الصفر إلى تحويل)
 
 ```bash

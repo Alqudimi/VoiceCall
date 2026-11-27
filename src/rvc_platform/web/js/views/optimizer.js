@@ -6,8 +6,8 @@
    ============================================================ */
 
 import {
-  get, post, postForm, getBlob, toast, el, clear, icon, setBusy,
-  fmtNum, fmtDuration, fmtMB, confirmDialog,
+  get, post, postForm, getBlob, del, toast, el, clear, icon, setBusy,
+  fmtNum, fmtDuration, fmtMB, confirmDialog, setUnloadGuard,
 } from "../api.js";
 
 export default { mount };
@@ -148,6 +148,7 @@ async function mount(root) {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     for (const url of state.abUrls) URL.revokeObjectURL(url);
     state.abUrls = [];
+    setUnloadGuard("");
   }
   return cleanup;
 }
@@ -216,6 +217,10 @@ function buildInputsCard(state) {
           placeholder: "اسم ملف جديد (مثال: جلسة_نظيفة)",
           style: "max-width:170px",
         }),
+        el("button", {
+          class: "btn ghost", type: "button", id: "opt-profile-delete",
+          title: "حذف الملف المرجعي المحدد وعيناته",
+        }, [icon("trash", 14)]),
       ]),
       el("span", { class: "hint" }, [
         "يمكن إنشاء أكثر من ملف مرجعي للنموذج نفسه — كل ملف يُحفظ مستقلًا ولا يُستخدم مع نموذج آخر.",
@@ -251,8 +256,8 @@ function buildInputsCard(state) {
       ]),
     ]),
 
-    // ---- current params ----
-    el("div", { class: "mt", id: "opt-current-params" }, []),
+    // ---- current params (mirror; live copy is rendered by refreshEngineCard) ----
+    el("div", { class: "mt", id: "opt-inputs-params-hint" }, []),
   ]);
 }
 
@@ -733,6 +738,27 @@ function wireConfigUI(ui, state) {
   });
   // model change reloads profiles
   ui.model.addEventListener("change", () => refreshProfiles(ui, state));
+  document.getElementById("opt-profile-delete")?.addEventListener("click", async () => {
+    const model = ui.model.value;
+    const profile = ui.profile.value || "default";
+    if (!model) { toast("اختر نموذجًا أولًا.", "warn"); return; }
+    if (profile === "default") {
+      toast("لا يمكن حذف الملف الافتراضي default — أنشئ ملفًا جديدًا للحذف الآمن.", "warn");
+      return;
+    }
+    const ok = await confirmDialog({
+      title: "حذف الملف المرجعي",
+      message: `سيُحذف الملف «${profile}» وكل عيناته وبصمته لنموذج «${model}» نهائيًا.`,
+      confirmText: "حذف", danger: true,
+    });
+    if (!ok) return;
+    try {
+      await del(`/optimizer/profiles/${encodeURIComponent(profile)}?model_name=${encodeURIComponent(model)}`);
+      toast(`حُذف الملف المرجعي «${profile}».`, "ok");
+      ui.profileNew.value = "";
+      await refreshProfiles(ui, state);
+    } catch (err) { toast(err.message, "error"); }
+  });
   ui.profile.addEventListener("change", () => refreshSamples(ui, state));
   // load model button
   ui.loadModel.addEventListener("click", async () => {
@@ -890,14 +916,28 @@ async function startOptimization(ui, state) {
   if (!state.inputAudios.length) { toast("اختر الملف الصوتي أولاً.", "warn"); return; }
   setBusy(ui.start, true, "جارٍ الرفع…");
   try {
-    // 1) upload input audio (multi-file: one request per file)
+    // 1) upload input audio — ONE batched request for every file
+    //    (POST /optimizer/inputs, added in Phase 02 but never used here)
     const paths = [];
-    for (const item of state.inputAudios) {
+    if (state.inputAudios.length === 1) {
       const form = new FormData();
-      form.append("file", item.file, item.file.name);
+      form.append("file", state.inputAudios[0].file, state.inputAudios[0].file.name);
       const stored = await postForm("/optimizer/input", form);
-      item.path = stored.stored.path;
+      state.inputAudios[0].path = stored.stored.path;
       paths.push(stored.stored.path);
+    } else if (state.inputAudios.length > 1) {
+      const form = new FormData();
+      for (const item of state.inputAudios) form.append("files", item.file, item.file.name);
+      const batch = await postForm("/optimizer/inputs", form);
+      const storedList = batch.stored || [];
+      for (const item of state.inputAudios) {
+        const match = storedList.find((s) => s && s.file === item.file.name);
+        if (match) { item.path = match.path; paths.push(match.path); }
+      }
+      for (const errItem of batch.errors || []) {
+        toast(`${errItem.file}: ${errItem.error}`, "error");
+      }
+      if (!paths.length) throw new Error("فشل رفع كل ملفات الإدخال");
     }
     // 2) gather f0 methods
     const f0Methods = Array.from(ui.f0Methods.querySelectorAll("input:checked"))
@@ -976,6 +1016,10 @@ function wireControlsUI(ui, state) {
     ui.abReveal.hidden = true;
     if (state.results) renderAB(ui, state);
   });
+  // auto-repeat toggle must rebind loop handlers on the rendered players
+  ui.abLoop?.addEventListener("change", () => {
+    if (state.results) renderAB(ui, state);
+  });
 }
 
 /* ============================ live polling ============================ */
@@ -999,6 +1043,7 @@ async function refreshOptimizerStatus(ui, state) {
     return;
   }
   document.getElementById("opt-live")?.classList.remove("hidden");
+  setUnloadGuard(s.running ? "جلسة تحسين ذكي نشطة — الخروج يوقف البحث (النتائج حتى الآن محفوظة)" : "");
   const phaseEl = ui.phase;
   if (phaseEl) {
     phaseEl.textContent = PHASE_LABELS[s.phase] || s.phase;

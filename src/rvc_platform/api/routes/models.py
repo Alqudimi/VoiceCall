@@ -109,6 +109,28 @@ async def upload_model(request: Request, file: UploadFile = File(...)):
     return {"registered": info.to_dict()}
 
 
+@router.post("/{name}/index")
+async def upload_index(request: Request, name: str, file: UploadFile = File(...)):
+    """Attach a standalone FAISS ``.index`` upload to an existing model.
+
+    Closes the import gap: previously indexes arrived only via the HF
+    download or training export — now the models view can pair one manually.
+    """
+    payload = await file.read()
+    try:
+        target = _svc(request)["models"].register_index_payload(
+            name, file.filename, payload)
+    except SecurityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ModelNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"invalid index file: {exc}") from exc
+    # re-probe so the response reflects the freshly paired index
+    info = _svc(request)["models"].get(name)
+    return {"registered_index": str(target), "model": info.to_dict()}
+
+
 @router.delete("/{name}")
 def delete_model(request: Request, name: str):
     try:

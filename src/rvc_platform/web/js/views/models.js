@@ -157,18 +157,47 @@ async function uploadFile(file, dropzone) {
   }
   const oldTitle = dropzone.querySelector(".dz-title").textContent;
   dropzone.querySelector(".dz-title").textContent = `جارٍ رفع: ${file.name} (${fmtMB(file.size / (1024 * 1024))})`;
+  // genuine upload progress bar (models are 80-300 MB — feedback matters)
+  const bar = el("div", { class: "qi-bar", style: "width:70%;margin:8px auto 0" },
+    [el("div", { style: "width:0%" })]);
+  dropzone.append(bar);
+  const setPct = (p) => { bar.firstChild.style.width = `${Math.round(p * 100)}%`; };
   const form = new FormData();
   form.append("file", file, file.name);
   try {
-    const res = await postFormWithProgress("/models/upload", form, () => {});
+    const res = await postFormWithProgress("/models/upload", form, setPct);
     const name = res?.registered?.name || file.name;
-    toast(`تم تسجيل النموذج \"${name}\" بنجاح.`, "success");
+    toast(`تم تسجيل النموذج "${name}" بنجاح.`, "success");
+    // sibling .index auto-pair hint (upload it separately below if present)
     await refreshList();
   } catch (err) {
     toast(err.message, "error", 12000);
     if (err.detail) toast(err.detail, "error", 12000);
   } finally {
+    bar.remove();
     dropzone.querySelector(".dz-title").textContent = oldTitle;
+  }
+}
+
+/* standalone FAISS index upload — pairs an .index with an existing model
+ * (previously only HF download / training export could attach indexes) */
+async function uploadIndexFile(modelName, file, btn) {
+  if (!file.name.toLowerCase().endsWith(".index")) {
+    toast("يُقبل فقط ملف بامتداد .index", "error");
+    return;
+  }
+  setBusy(btn, true, "جارٍ الرفع…");
+  const form = new FormData();
+  form.append("file", file, file.name);
+  try {
+    const res = await postFormWithProgress(`/models/${encodeURIComponent(modelName)}/index`, form);
+    toast(`تم اقتران الفهرس بنجاح مع "${modelName}".`, "success");
+    await refreshList();
+  } catch (err) {
+    toast(err.message, "error", 12000);
+    if (err.detail) toast(err.detail, "error", 12000);
+  } finally {
+    setBusy(btn, false);
   }
 }
 
@@ -298,7 +327,21 @@ function actionsCell(m) {
     } finally { setBusy(btnDelete, false); }
   });
 
-  wrap.append(btnLoad, btnDetails, btnDownload, btnDelete);
+  // attach a standalone FAISS index when the model has none (or replace it)
+  const btnIndex = el("button", {
+    class: "btn sm ghost", type: "button",
+    title: m.index_path ? "استبدال فهرس FAISS المقترن" : "اقتران ملف فهرس FAISS (.index)",
+  }, ["رفع فهرس"]);
+  const indexInput = el("input", { type: "file", accept: ".index", style: "display:none" });
+  btnIndex.addEventListener("click", () => indexInput.click());
+  indexInput.addEventListener("change", () => {
+    const f = indexInput.files && indexInput.files[0];
+    if (f) uploadIndexFile(m.name, f, btnIndex);
+    indexInput.value = "";
+  });
+  wrap.append(indexInput);
+
+  wrap.append(btnLoad, btnDetails, btnDownload, btnIndex, btnDelete);
   return wrap;
 }
 

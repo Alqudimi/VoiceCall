@@ -18,6 +18,7 @@ async function mount(root) {
     buildDetectCard(),
     el("div", { class: "card span-2" }, [buildLogsCard()]),
     buildAboutCard(),
+    buildConfigCard(),
   ]));
 
   const ui = {
@@ -40,6 +41,7 @@ async function mount(root) {
   wireToken(ui);
   wireTunnel(ui);
   ui.btnLogs.addEventListener("click", () => loadLogs(ui));
+  ui.logLines.addEventListener("change", () => loadLogs(ui));
 
   await Promise.allSettled([
     loadTunnelStatus(ui),
@@ -47,6 +49,7 @@ async function mount(root) {
     loadLogs(ui),
     loadAbout(ui),
     loadHfCard(),
+    loadConfigCard(),
   ]);
 
   function cleanup() { /* no intervals — all polling stopped with the view */ }
@@ -152,16 +155,18 @@ async function loadHfCard() {
   ];
   box.append(el("dl", { class: "kv" }, [
     ...kvRow("المستودع", hf.repo_id),
-    ...kvRow("رابط النموذج", ""),
-    el("dd", { class: "latin hf-url-box", style: "margin:0 0 8px" }, [hf.model_url]),
-    ...kvRow("التوكن", ""),
+    el("dt", {}, ["رابط النموذج"]),
+    el("dd", { style: "margin:0 0 8px" }, [
+      el("div", { class: "latin hf-url-box" }, [hf.model_url]),
+    ]),
+    el("dt", {}, ["التوكن"]),
     el("dd", { style: "margin:0 0 8px" }, [
       el("span", { class: `badge ${hf.token_configured ? "ok" : "warn"}` }, [
         hf.token_configured ? "مضبوط من متغيرات البيئة (RVC_HF_TOKEN)" : "غير مضبوط — أضفه في .env",
       ]),
     ]),
     ...kvRow("الاسم المحلي", hf.local_name),
-    ...kvRow("الحالة", ""),
+    el("dt", {}, ["الحالة"]),
     el("dd", { style: "margin:0 0 8px" }, [
       el("span", { class: `badge ${hf.model.present ? "ok" : "warn"}` }, [
         hf.model.present
@@ -404,5 +409,36 @@ async function copyText(text, successMsg) {
     toast(successMsg, "success", 2500);
   } catch {
     toast("تعذّر النسخ تلقائيًا — انسخ الرابط يدويًا.", "warn");
+  }
+}
+
+
+/* ------------------------------ effective config viewer ------------------------------ */
+
+function buildConfigCard() {
+  return el("div", { class: "card" }, [
+    el("h2", { class: "card-title" }, [
+      "الإعداد الفعّال للخدمة",
+      el("span", { class: "sub latin" }, ["effective config"]),
+    ]),
+    el("p", { class: "hint" }, [
+      "كل مفاتيح الإعداد المطبّقة فعليًا (بعد دمج الافتراضيات + ملف yaml + متغيرات البيئة) — قراءة فقط، والأسرار مموهة.",
+    ]),
+    el("details", { id: "st-config-box" }, [
+      el("summary", {}, ["عرض الإعداد الكامل (بدون أسرار)"]),
+      el("pre", { class: "log-viewer", style: "max-height:340px" }, ["…"]),
+    ]),
+  ]);
+}
+
+async function loadConfigCard() {
+  const box = document.querySelector("#st-config-box pre");
+  if (!box) return;
+  try {
+    const data = await get("/system/config");
+    const text = JSON.stringify(data.config, null, 2);
+    box.textContent = text;
+  } catch (err) {
+    box.textContent = `تعذّر الجلب: ${err.message}`;
   }
 }

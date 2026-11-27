@@ -1,0 +1,19 @@
+{
+  "name": "استوديو الصوت العراقي — Iraqi Voice Studio",
+  "short_name": "Iraqi Voice",
+  "description": "منصة تحويل الصوت RVC v2: تدريب، تحويل، بث لحظي، وتحسين ذكي",
+  "dir": "rtl",
+  "lang": "ar",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b101c",
+  "theme_color": "#0b101c",
+  "icons": [
+    {
+      "src": "/static/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

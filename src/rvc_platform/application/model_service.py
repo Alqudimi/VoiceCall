@@ -88,6 +88,42 @@ class ModelService:
         tmp.write_bytes(payload)
         return self.register_upload(tmp)
 
+    def register_index_payload(self, model_name: str, filename: str,
+                               payload: bytes) -> Path:
+        """Attach a standalone FAISS ``.index`` upload to an existing model.
+
+        The sibling-index auto-pairing in ``register_upload`` only fires for
+        same-named temp files which API uploads never produce — this method
+        closes that gap (previously indexes arrived only via HF download or
+        training export)."""
+        import re
+        import uuid
+
+        from rvc_platform.core.errors import ModelNotFoundError
+        from rvc_platform.infrastructure.paths import get_paths
+
+        if not payload:
+            raise SecurityError("empty index upload")
+        if len(payload) > self.max_model_upload_mb * 1024 * 1024:
+            raise SecurityError(
+                f"index upload exceeds {self.max_model_upload_mb} MB"
+            )
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", filename or "index.index")
+        if not safe.endswith(".index"):
+            raise SecurityError("index uploads must be .index files")
+        # the model must exist before its index is attached
+        self.repo.get(model_name)
+        tmp_dir = get_paths().temp
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        tmp = tmp_dir / f"index_{uuid.uuid4().hex[:8]}_{safe}"
+        tmp.write_bytes(payload)
+        try:
+            target = self.repo.register_index(tmp, model_name)
+        except ModelNotFoundError as exc:
+            raise SecurityError(f"invalid index file: {exc}") from exc
+        logger.info("registered index %s for model %s", target, model_name)
+        return target
+
     # ------------------------------------------------------------------ engine
     def load(self, name: str) -> ModelInfo:
         info = self.repo.get(name)

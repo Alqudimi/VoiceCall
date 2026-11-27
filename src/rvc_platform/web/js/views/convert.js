@@ -5,7 +5,7 @@
 
 import {
   get, postFormWithProgress, getBlob, toast, el, clear, icon, setBusy,
-  fmtNum, fmtDuration, fmtMB, f0MethodSelect,
+  fmtNum, fmtDuration, fmtMB, f0MethodSelect, saveLocal, loadLocal, bus,
 } from "../api.js";
 
 export default { mount };
@@ -44,7 +44,20 @@ async function mount(root) {
 
   await loadSettings(state);
 
+  // keep the engine card live: system pushes arrive via SSE (or the app poll)
+  const offSystem = bus.on("system", (system) => {
+    if (!system) return;
+    renderEngine(state, {
+      status: system.engine,
+      message: system.engine_message,
+      loaded_model: system.loaded_model,
+    });
+    state.engineReady = system.engine === "ready" && Boolean(system.loaded_model);
+    updateConvertButton(state);
+  });
+
   function cleanup() {
+    offSystem();
     if (state.fileUrl) URL.revokeObjectURL(state.fileUrl);
     if (state.resultUrl) URL.revokeObjectURL(state.resultUrl);
   }
@@ -363,6 +376,7 @@ function buildSettingsCard() {
     sliderRow("filter_radius", "نصف قطر المرشح — ", "Filter Radius", 0, 7, 1, 3, "cv-filter", "cv-filter-val"),
     sliderRow("rms_mix_rate", "مزج الشدة (RMS Mix)", "0..1", 0, 1, 0.01, 0.25, "cv-rms", "cv-rms-val"),
     sliderRow("protect", "حماية السواكن — ", "Protect", 0, 0.5, 0.01, 0.33, "cv-protect", "cv-protect-val"),
+    sliderRow("formant_shift", "إزاحة الفورمانت — ", "Formant Shift", -12, 12, 0.5, 0, "cv-formant", "cv-formant-val"),
     el("div", { class: "field" }, [
       el("label", {}, ["معدل العينة الناتج — ", el("span", { class: "latin" }, ["output SR"])]),
       srSelect,
@@ -376,6 +390,10 @@ function buildSettingsCard() {
       el("label", { class: "check" }, [
         el("input", { type: "checkbox", id: "cv-normalize", checked: true }),
         el("span", {}, ["توحيد مستوى الصوت — ", el("span", { class: "opt-latin" }, ["normalize"])]),
+      ]),
+      el("label", { class: "check" }, [
+        el("input", { type: "checkbox", id: "cv-auto-pitch" }),
+        el("span", {}, ["نغمة تلقائية — ", el("span", { class: "opt-latin" }, ["auto pitch"])]),
       ]),
     ]),
     el("div", { id: "convert-progress", class: "mt hidden" }, [
@@ -415,6 +433,29 @@ function formatValue(value, step) {
   return n.toFixed(2);
 }
 
+const CV_PREFS_KEY = "ivs_convert_settings_v1";
+
+function collectSettings() {
+  const num = (id) => Number(document.getElementById(id)?.value ?? 0);
+  return {
+    pitch_shift: num("cv-pitch"),
+    index_rate: num("cv-index"),
+    filter_radius: num("cv-filter"),
+    rms_mix_rate: num("cv-rms"),
+    protect: num("cv-protect"),
+    formant_shift: num("cv-formant"),
+    f0_method: document.getElementById("cv-f0")?.value || "rmvpe",
+    output_sr: document.getElementById("cv-out-sr")?.value || "",
+    denoise: document.getElementById("cv-denoise")?.checked || false,
+    normalize: document.getElementById("cv-normalize")?.checked !== false,
+    auto_pitch: document.getElementById("cv-auto-pitch")?.checked || false,
+  };
+}
+
+function saveSettingsNow() {
+  saveLocal(CV_PREFS_KEY, collectSettings());
+}
+
 function applyDefaults(settingsData) {
   if (!settingsData) return;
   const d = settingsData.defaults || {};
@@ -423,18 +464,35 @@ function applyDefaults(settingsData) {
   setSlider("cv-filter", d.filter_radius);
   setSlider("cv-rms", d.rms_mix_rate);
   setSlider("cv-protect", d.protect);
+  setSlider("cv-formant", d.formant_shift ?? 0);
   const f0 = document.getElementById("cv-f0");
   if (f0 && d.f0_method) f0.value = d.f0_method;
   const denoise = document.getElementById("cv-denoise");
   if (denoise) denoise.checked = Boolean(d.denoise);
   const normalize = document.getElementById("cv-normalize");
   if (normalize) normalize.checked = d.normalize !== false;
-  for (const [id, step] of [["cv-pitch", 1], ["cv-index", 0.01], ["cv-filter", 1], ["cv-rms", 0.01], ["cv-protect", 0.01]]) {
-    const input = document.getElementById(id);
-    if (!input) continue;
-    const label = input.closest(".slider-row").querySelector(".slider-val");
-    if (label) { clear(label); label.append(document.createTextNode(formatValue(input.value, step))); }
-  }
+  // user's last-used settings win over server defaults (they survive reloads)
+  const saved = loadLocal(CV_PREFS_KEY, null);
+  if (saved && typeof saved === "object") restoreSettings(saved);
+}
+
+function restoreSettings(s) {
+  setSlider("cv-pitch", s.pitch_shift);
+  setSlider("cv-index", s.index_rate);
+  setSlider("cv-filter", s.filter_radius);
+  setSlider("cv-rms", s.rms_mix_rate);
+  setSlider("cv-protect", s.protect);
+  if (s.formant_shift !== undefined) setSlider("cv-formant", s.formant_shift);
+  const f0 = document.getElementById("cv-f0");
+  if (f0 && s.f0_method) f0.value = s.f0_method;
+  const sr = document.getElementById("cv-out-sr");
+  if (sr && s.output_sr !== undefined) sr.value = String(s.output_sr);
+  const denoise = document.getElementById("cv-denoise");
+  if (denoise && s.denoise !== undefined) denoise.checked = Boolean(s.denoise);
+  const normalize = document.getElementById("cv-normalize");
+  if (normalize && s.normalize !== undefined) normalize.checked = Boolean(s.normalize);
+  const autoPitch = document.getElementById("cv-auto-pitch");
+  if (autoPitch && s.auto_pitch !== undefined) autoPitch.checked = Boolean(s.auto_pitch);
 }
 
 function setSlider(id, value) {
@@ -478,6 +536,9 @@ async function runConvert(state, input) {
   if (sr) form.append("output_sample_rate", sr);
   form.append("denoise", document.getElementById("cv-denoise").checked ? "true" : "false");
   form.append("normalize", document.getElementById("cv-normalize").checked ? "true" : "false");
+  form.append("formant_shift", document.getElementById("cv-formant").value);
+  form.append("auto_pitch", document.getElementById("cv-auto-pitch").checked ? "true" : "false");
+  saveSettingsNow(); // remember the last-used settings across reloads
 
   const progressWrap = document.getElementById("convert-progress");
   const bar = progressWrap.querySelector(".bar");

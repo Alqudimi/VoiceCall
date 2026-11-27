@@ -6,7 +6,7 @@
 import {
   bus, get, post, toast, el, clear, icon,
   ENGINE_LABELS, TRAIN_STATES, fmtNum, fmtMB, fmtGB, fmtMs, fmtPct, fmtTime,
-  setBusy,
+  setBusy, isLive,
 } from "../api.js";
 
 export default { mount };
@@ -39,7 +39,6 @@ async function mount(root) {
   );
 
   let statsTimer = null;
-  let assetsTimer = null;
 
   async function pollStats() {
     try {
@@ -48,8 +47,16 @@ async function mount(root) {
       if (box) renderRealtimeStats(box, stats);
     } catch { /* latency panel shows '—' on failure */ }
   }
-  statsTimer = setInterval(pollStats, 5000);
+  statsTimer = setInterval(() => {
+    if (!isLive()) pollStats();   // SSE pushes live data; poll only as fallback
+  }, 5000);
   pollStats();
+  // realtime aggregate stats arrive with every system snapshot over SSE
+  const offRt = bus.on("system", (system) => {
+    if (system?.realtime_sessions !== undefined && system.realtime_sessions > 0) {
+      pollStats();
+    }
+  });
 
   await Promise.allSettled([refreshSystemOnce(), loadAssets(), loadHfModel()]);
   refreshTunnelOnce();
@@ -77,8 +84,8 @@ async function mount(root) {
 
   return function cleanup() {
     offSystem();
+    offRt();
     if (statsTimer) clearInterval(statsTimer);
-    if (assetsTimer) clearInterval(assetsTimer);
     if (hfTimer) { clearInterval(hfTimer); hfTimer = null; }
     if (assetsPoller) { clearInterval(assetsPoller); assetsPoller = null; }
   };
