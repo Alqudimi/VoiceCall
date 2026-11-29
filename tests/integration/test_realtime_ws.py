@@ -75,3 +75,59 @@ def test_realtime_ws_full_session(rt_client):
     # aggregate REST stats after the session closed
     rest = client.get("/api/realtime/stats").json()
     assert "aggregate" in rest and rest["sessions"] == []
+
+
+def test_realtime_preloads_once_and_reuses_across_reconnects(
+    project_env, mock_hubert, synthetic_model_file, monkeypatch
+):
+    from rvc_platform.api.app import create_app
+    from rvc_platform.engine.rvc import checkpoint as ckpt_mod
+    from rvc_platform.infrastructure.paths import get_paths
+
+    models_dir = get_paths().models
+    models_dir.mkdir(parents=True, exist_ok=True)
+    (models_dir / synthetic_model_file.name).write_bytes(synthetic_model_file.read_bytes())
+
+    load_calls = 0
+    orig_load = ckpt_mod.load_checkpoint
+
+    def counting_load(*args, **kwargs):
+        nonlocal load_calls
+        load_calls += 1
+        return orig_load(*args, **kwargs)
+
+    monkeypatch.setattr(ckpt_mod, "load_checkpoint", counting_load)
+
+    app = create_app()
+    with TestClient(app) as client:
+        svc = app.state.services["realtime"]
+        assert load_calls == 1, "model must load once during startup"
+        assert len(svc._shared_models) == 1
+        assert svc._shared_hubert is not None
+
+        # Open first WS session and then reconnect a second WS session:
+        # neither may reload the checkpoint from disk!
+        for _ in range(2):
+            with client.websocket_connect("/api/realtime/ws") as ws:
+                ws.send_text(json.dumps({
+                    "type": "start",
+                    "model": synthetic_model_file.stem,
+                    "settings": {"f0_method": "pm"},
+                }))
+                started = json.loads(ws.receive_text())
+                assert started["type"] == "started"
+
+        assert load_calls == 1, "reconnects must reuse the in-memory model"
+
+        # Simulate memory eviction: only then may it reload from disk
+        svc.evict_cache()
+        assert len(svc._shared_models) == 0
+        with client.websocket_connect("/api/realtime/ws") as ws:
+            ws.send_text(json.dumps({
+                "type": "start",
+                "model": synthetic_model_file.stem,
+                "settings": {"f0_method": "pm"},
+            }))
+            started = json.loads(ws.receive_text())
+            assert started["type"] == "started"
+        assert load_calls == 2

@@ -17,13 +17,16 @@ asyncio->thread bridge runs the torch inference off the event loop.
 """
 from __future__ import annotations
 
+import gc
 import logging
 import threading
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 import numpy as np
+import torch
 
 from rvc_platform.core.entities import LatencyStats
 from rvc_platform.core.errors import RealtimeError
@@ -66,19 +69,40 @@ class RealtimeSession:
             raise RealtimeError(
                 "real-time conversion requires a pitch-guided (f0) model"
             )
+        self._last_model_name = model_name
         # apply f0 method before load so the warm-up pass uses it
         f0_method = (settings or {}).get("f0_method")
         if f0_method:
             self.engine.f0_method = str(f0_method)
+        already_warm = False
         if self._service is not None:
-            self._service.attach_cached_assets(self.engine, info.index_path)
-        self.engine.load_model(info.path, info.index_path)
+            already_warm = self._service.attach_cached_assets(
+                self.engine, info.path, info.index_path
+            )
+        try:
+            self.engine.load_model(info.path, info.index_path, skip_warmup=already_warm)
+        except Exception as exc:
+            if self._service is not None and self._service.is_memory_error(exc):
+                logger.warning("memory issue while loading %s — clearing cache and retrying", model_name)
+                self._service.evict_cache()
+                self.engine.net_g = None
+                self.engine.hubert = None
+                self.engine.index = None
+                self.engine.load_model(info.path, info.index_path, skip_warmup=False)
+                already_warm = False
+            else:
+                raise
         if self._service is not None:
-            self._service.remember_assets(self.engine, info.index_path)
+            self._service.remember_assets(self.engine, info.path, info.index_path)
         self.engine.strict_isolation = True
         if settings:
             self.engine.update_settings(**self._filter_settings(settings))
-        self.engine.warmup()
+        if not already_warm:
+            self.engine.warmup()
+            if self._service is not None:
+                self._service.mark_warmed(info.path)
+        else:
+            self.engine.reset()
         return {
             "sample_rate": self.engine.tgt_sr,
             "block_ms": self.cfg.block_ms,
@@ -105,7 +129,21 @@ class RealtimeSession:
     def process(self, pcm_int16: bytes) -> bytes:
         block = np.frombuffer(pcm_int16, dtype=np.int16).astype(np.float32) / 32768.0
         t0 = time.perf_counter()
-        audio = self.engine.process_block(block)
+        try:
+            if (self.engine.net_g is None or self.engine.hubert is None) and getattr(self, "_last_model_name", None):
+                self.load(self._last_model_name, {})
+            audio = self.engine.process_block(block)
+        except Exception as exc:
+            if self._service is not None and self._service.is_memory_error(exc) and getattr(self, "_last_model_name", None):
+                logger.warning("memory error during realtime inference — reloading model cleanly: %s", exc)
+                self._service.evict_cache()
+                self.engine.net_g = None
+                self.engine.hubert = None
+                self.engine.index = None
+                self.load(self._last_model_name, {})
+                audio = self.engine.process_block(block)
+            else:
+                raise
         transport = (time.perf_counter() - t0) * 1000.0
         self._transport_overhead_ms = transport
         self.blocks += 1
@@ -156,32 +194,139 @@ class RealtimeService:
         self._asset_lock = threading.Lock()
         self._shared_hubert = None
         self._shared_indexes: dict[tuple[str, float], Any] = {}
+        self._shared_models: dict[tuple[str, float], tuple[Any, dict, Any]] = {}
+        self._warmed_models: set[tuple[str, float]] = set()
         self._reaper_started = False
 
-    def attach_cached_assets(self, engine: RealTimeRVC, index_path) -> None:
+    @staticmethod
+    def is_memory_error(exc: Exception) -> bool:
+        if isinstance(exc, MemoryError):
+            return True
+        if hasattr(torch.cuda, "OutOfMemoryError") and isinstance(exc, torch.cuda.OutOfMemoryError):
+            return True
+        msg = str(exc).lower()
+        return "out of memory" in msg or "cuda error" in msg or "alloc" in msg
+
+    @staticmethod
+    def _file_key(path: Path | None) -> tuple[str, float] | None:
+        if path is None:
+            return None
+        try:
+            p = Path(path)
+            return (str(p), p.stat().st_mtime)
+        except OSError:
+            return None
+
+    def evict_cache(self) -> None:
+        with self._asset_lock:
+            self._shared_models.clear()
+            self._shared_indexes.clear()
+            self._shared_hubert = None
+            self._warmed_models.clear()
+        gc.collect()
+        if torch.cuda.is_available():
+            try:
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
+
+    def attach_cached_assets(
+        self,
+        engine: RealTimeRVC,
+        model_path: Path | None = None,
+        index_path: Path | None = None,
+    ) -> bool:
+        mkey = self._file_key(model_path)
+        ikey = self._file_key(index_path)
         with self._asset_lock:
             if engine.hubert is None and self._shared_hubert is not None:
                 engine.hubert = self._shared_hubert
-            if index_path is not None:
-                try:
-                    p = index_path
-                    key = (str(p), p.stat().st_mtime)
-                    if key in self._shared_indexes:
-                        engine.index = self._shared_indexes[key]
-                except OSError:
-                    pass
+            if mkey is not None and mkey in self._shared_models:
+                net_g, cpt, model_info = self._shared_models[mkey]
+                engine.net_g = net_g
+                engine.cpt = cpt
+                engine.model_info = model_info
+            if ikey is not None and ikey in self._shared_indexes:
+                engine.index = self._shared_indexes[ikey]
+            return bool(
+                mkey is not None
+                and mkey in self._warmed_models
+                and engine.net_g is not None
+                and engine.hubert is not None
+            )
 
-    def remember_assets(self, engine: RealTimeRVC, index_path) -> None:
+    def remember_assets(
+        self,
+        engine: RealTimeRVC,
+        model_path: Path | None = None,
+        index_path: Path | None = None,
+    ) -> None:
+        mkey = self._file_key(model_path)
+        ikey = self._file_key(index_path)
         with self._asset_lock:
             if self._shared_hubert is None and engine.hubert is not None:
                 self._shared_hubert = engine.hubert
-            if index_path is not None and engine.index is not None:
-                try:
-                    p = index_path
-                    key = (str(p), p.stat().st_mtime)
-                    self._shared_indexes[key] = engine.index
-                except OSError:
-                    pass
+            if mkey is not None and engine.net_g is not None and getattr(engine, "cpt", None) is not None:
+                self._shared_models[mkey] = (engine.net_g, engine.cpt, engine.model_info)
+            if ikey is not None and engine.index is not None:
+                self._shared_indexes[ikey] = engine.index
+
+    def mark_warmed(self, model_path: Path | None) -> None:
+        mkey = self._file_key(model_path)
+        if mkey is not None:
+            with self._asset_lock:
+                self._warmed_models.add(mkey)
+
+    def prewarm_model(self, model_name: str, shared_hubert=None) -> bool:
+        """Load a model + HuBERT + FAISS into persistent memory once at startup."""
+        from rvc_platform.infrastructure.paths import get_paths
+
+        if not (get_paths().hubert / "config.json").is_file():
+            return False
+        info = self.repo.get(model_name)
+        if not info.f0:
+            return False
+        with self._asset_lock:
+            if self._shared_hubert is None and shared_hubert is not None:
+                self._shared_hubert = shared_hubert
+            mkey = self._file_key(info.path)
+            if mkey in self._shared_models and mkey in self._warmed_models and self._shared_hubert is not None:
+                return True
+        engine = RealTimeRVC(
+            self.profile,
+            block_ms=self.cfg.block_ms,
+            crossfade_ms=self.cfg.crossfade_ms,
+            extra_ms=self.cfg.lookback_ms,
+            silence_threshold_db=self.cfg.silence_threshold_db,
+            f0_method=self.cfg.f0_method,
+        )
+        already_warm = self.attach_cached_assets(engine, info.path, info.index_path)
+        engine.load_model(info.path, info.index_path, skip_warmup=already_warm)
+        self.remember_assets(engine, info.path, info.index_path)
+        if not already_warm:
+            engine.warmup()
+            self.mark_warmed(info.path)
+        logger.info("realtime model preloaded & kept in memory: %s", info.name)
+        return True
+
+    def prewarm_default(self, preferred_name: str | None = None, shared_hubert=None) -> bool:
+        """Best-effort startup preload for the default/first f0 model."""
+        candidates: list[str] = []
+        if preferred_name:
+            candidates.append(preferred_name)
+        try:
+            for info in self.repo.list_models():
+                if info.f0 and info.name not in candidates:
+                    candidates.append(info.name)
+        except Exception:
+            return False
+        for name in candidates:
+            try:
+                if self.prewarm_model(name, shared_hubert=shared_hubert):
+                    return True
+            except Exception as exc:
+                logger.warning("startup realtime preload skipped for %s: %s", name, exc)
+        return False
 
     def new_session(self, block_ms: int | None = None) -> RealtimeSession:
         # VRAM guard: every session holds its own engine + model copy — cap them

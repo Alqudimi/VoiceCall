@@ -292,6 +292,13 @@ def create_app() -> FastAPI:
             hf_model_service.ensure_default()
         except Exception:
             logger.exception("HuggingFace default-model bootstrap failed")
+        # preload default f0 model + HuBERT + FAISS once into persistent realtime memory
+        try:
+            preferred = hf_model_service.cfg.local_name if hf_model_service.model_present() else None
+            if realtime_service.prewarm_default(preferred, shared_hubert=inference_engine._hubert):
+                inference_engine.share_hubert(realtime_service._shared_hubert)
+        except Exception:
+            logger.exception("realtime startup preload failed")
 
     @app.on_event("shutdown")
     async def on_shutdown() -> None:

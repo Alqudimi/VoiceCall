@@ -132,11 +132,28 @@ class RealTimeRVC:
     def status(self) -> str:
         return self._status.value
 
-    def load_model(self, model_path: Path, index_path: Path | None) -> ModelInfo:
-        net_g, cpt = ckpt_mod.load_checkpoint(Path(model_path), self.device, self.is_half)
-        self.net_g = net_g
-        self.cpt = cpt
-        if self.hubert is None:
+    def load_model(
+        self,
+        model_path: Path,
+        index_path: Path | None,
+        *,
+        skip_warmup: bool = False,
+    ) -> ModelInfo:
+        path = Path(model_path)
+        reused_net = (
+            self.net_g is not None
+            and getattr(self, "cpt", None) is not None
+            and self.model_info is not None
+            and self.model_info.path == path
+        )
+        if reused_net:
+            net_g, cpt = self.net_g, self.cpt
+        else:
+            net_g, cpt = ckpt_mod.load_checkpoint(path, self.device, self.is_half)
+            self.net_g = net_g
+            self.cpt = cpt
+        reused_hubert = self.hubert is not None
+        if not reused_hubert:
             hubert_dir = __import__(
                 "rvc_platform.infrastructure.paths", fromlist=["get_paths"]
             ).get_paths().hubert
@@ -166,7 +183,6 @@ class RealTimeRVC:
                     self.index = None
         else:
             self.index = None
-        path = Path(model_path)
         self.model_info = ModelInfo(
             name=path.stem, path=path, sample_rate=self.tgt_sr,
             f0=self.if_f0 == 1, version=self.version,
@@ -176,17 +192,18 @@ class RealTimeRVC:
             index_path=Path(index_path) if index_path else None,
         )
         # warm-up pass (first CUDA kernels are slow; also compiles RMVPE)
-        try:
-            probe = 0.05 * torch.sin(
-                2 * np.pi * 220.0
-                * torch.arange(self.input_wav.shape[0], device=self.device, dtype=torch.float32)
-                / _SR
-            )
-            self.input_wav.copy_(probe)
-            self._infer(self.input_wav)
-            self.reset()
-        except Exception as exc:
-            logger.warning("warm-up failed (continuing): %s", exc)
+        if not (skip_warmup and reused_net and reused_hubert):
+            try:
+                probe = 0.05 * torch.sin(
+                    2 * np.pi * 220.0
+                    * torch.arange(self.input_wav.shape[0], device=self.device, dtype=torch.float32)
+                    / _SR
+                )
+                self.input_wav.copy_(probe)
+                self._infer(self.input_wav)
+                self.reset()
+            except Exception as exc:
+                logger.warning("warm-up failed (continuing): %s", exc)
         self._status = EngineStatus.READY
         return self.model_info
 
