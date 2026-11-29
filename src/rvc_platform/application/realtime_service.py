@@ -37,10 +37,12 @@ logger = logging.getLogger(__name__)
 
 class RealtimeSession:
     def __init__(self, session_id: str, profile: DeviceProfile,
-                 realtime_cfg, repo: ModelRepository) -> None:
+                 realtime_cfg, repo: ModelRepository,
+                 service: "RealtimeService | None" = None) -> None:
         self.id = session_id
         self.cfg = realtime_cfg
         self.repo = repo
+        self._service = service
         self.engine = RealTimeRVC(
             profile,
             block_ms=realtime_cfg.block_ms,
@@ -68,7 +70,11 @@ class RealtimeSession:
         f0_method = (settings or {}).get("f0_method")
         if f0_method:
             self.engine.f0_method = str(f0_method)
+        if self._service is not None:
+            self._service.attach_cached_assets(self.engine, info.index_path)
         self.engine.load_model(info.path, info.index_path)
+        if self._service is not None:
+            self._service.remember_assets(self.engine, info.index_path)
         self.engine.strict_isolation = True
         if settings:
             self.engine.update_settings(**self._filter_settings(settings))
@@ -147,7 +153,35 @@ class RealtimeService:
         self.cfg = get_config().realtime
         self.sessions: dict[str, RealtimeSession] = {}
         self._lock = threading.Lock()
+        self._asset_lock = threading.Lock()
+        self._shared_hubert = None
+        self._shared_indexes: dict[tuple[str, float], Any] = {}
         self._reaper_started = False
+
+    def attach_cached_assets(self, engine: RealTimeRVC, index_path) -> None:
+        with self._asset_lock:
+            if engine.hubert is None and self._shared_hubert is not None:
+                engine.hubert = self._shared_hubert
+            if index_path is not None:
+                try:
+                    p = index_path
+                    key = (str(p), p.stat().st_mtime)
+                    if key in self._shared_indexes:
+                        engine.index = self._shared_indexes[key]
+                except OSError:
+                    pass
+
+    def remember_assets(self, engine: RealTimeRVC, index_path) -> None:
+        with self._asset_lock:
+            if self._shared_hubert is None and engine.hubert is not None:
+                self._shared_hubert = engine.hubert
+            if index_path is not None and engine.index is not None:
+                try:
+                    p = index_path
+                    key = (str(p), p.stat().st_mtime)
+                    self._shared_indexes[key] = engine.index
+                except OSError:
+                    pass
 
     def new_session(self, block_ms: int | None = None) -> RealtimeSession:
         # VRAM guard: every session holds its own engine + model copy — cap them
@@ -166,7 +200,7 @@ class RealtimeService:
                     "close one before opening another"
                 )
         session = RealtimeSession(
-            f"rt_{uuid.uuid4().hex[:8]}", self.profile, realtime_cfg, self.repo
+            f"rt_{uuid.uuid4().hex[:8]}", self.profile, realtime_cfg, self.repo, service=self
         )
         with self._lock:
             self.sessions[session.id] = session

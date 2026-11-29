@@ -153,11 +153,17 @@ class RealTimeRVC:
         self.if_f0 = int(cpt.get("f0", 1))
         self.version = str(cpt.get("version", "v1"))
         if index_path is not None and Path(index_path).is_file():
-            try:
-                self.index = FeatureIndex(Path(index_path))
-            except Exception as exc:
-                logger.warning("index load failed (%s)", exc)
-                self.index = None
+            if (
+                self.index is not None
+                and getattr(self.index, "path", None) == Path(index_path)
+            ):
+                pass
+            else:
+                try:
+                    self.index = FeatureIndex(Path(index_path))
+                except Exception as exc:
+                    logger.warning("index load failed (%s)", exc)
+                    self.index = None
         else:
             self.index = None
         path = Path(model_path)

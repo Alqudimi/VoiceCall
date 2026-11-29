@@ -37,10 +37,10 @@ import {
 
 const INPUT_RATE = 16000;
 const STATS_EVERY_MS = 1000;
-const PING_EVERY_MS = 5000;
+const PING_EVERY_MS = 4000;
 const PUSH_MIN_MS = 60;
 const HF_POLL_MS = 2000;
-const PONG_TIMEOUT_MS = 11000;
+const PONG_TIMEOUT_MS = 20000;
 const BLOCK_MS_CHOICES = [60, 80, 100, 128, 160, 200, 250, 320, 400, 500];
 const SPEAKER_PROFILE_KEY = "ivs_speaker_profile";
 const SETTINGS_KEY = "ivs_rt_settings_v1";
@@ -1894,6 +1894,7 @@ function openStream(state, ui, modelName, alive) {
       state.reconnect.attempts = 0; // اتصال ناجح → تصفير ميزانية المحاولات
       logEvt(state, ui, `${S("اتصال ناجح — الخادم جاهز", "Connected — server ready")} (${msg.model || modelName})`, "ok");
       const pingNow = performance.now();
+      state._pongBaseline = pingNow;
       state.pingSentAt = pingNow;
       ws.sendText({ type: "ping", ts: pingNow });
     } else if (msg.type === "settings_applied") {
