@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#070b15">
+  <meta name="description" content="استوديو الصوت العراقي — Guide — quick start, concepts and troubleshooting">
+  <title>الدليل · استوديو الصوت العراقي</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/layout.css">
+  <link rel="stylesheet" href="/static/css/components.css">
+  <link rel="stylesheet" href="/static/css/pages.css">
+  <script>
+    /* حارس وميض الثيم: يضبط الثيم قبل الرسم */
+    (function () {
+      try {
+        var t = localStorage.getItem("ivs_theme");
+        if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+        var l = localStorage.getItem("ivs_lang");
+        if (l === "en") { document.documentElement.lang = "en"; document.documentElement.dir = "ltr"; }
+      } catch (e) { /* ignore */ }
+    })();
+  </script>
+</head>
+<body data-page="guide">
+  <div id="app" class="app">
+    <aside id="sidebar" class="sidebar" aria-label="التنقل الرئيسي"></aside>
+    <div class="main">
+      <header id="topbar" class="topbar"></header>
+      <main id="page" class="page" aria-live="polite"></main>
+      <footer id="footer" class="footer"></footer>
+    </div>
+  </div>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <div class="modal-root" id="modal-root"></div>
+  <noscript>
+    <div style="padding:24px;text-align:center;font-family:Tahoma,sans-serif">
+      هذه الواجهة تحتاج تفعيل JavaScript للعمل — كل البيانات تُجلب حيًا من الخادم المحلي.
+    </div>
+  </noscript>
+  <script type="module" src="/static/js/pages/guide.js"></script>
+</body>
+</html>

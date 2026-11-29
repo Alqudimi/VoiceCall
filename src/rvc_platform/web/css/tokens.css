@@ -1,0 +1,153 @@
+/* ============================================================
+   tokens.css — نظام رموز التصميم (Design Tokens)
+   ------------------------------------------------------------
+   استوديو الصوت العراقي v3 — لوحة تحكم متعددة الصفحات
+   ثيمان: داكن (افتراضي) + فاتح، عبر [data-theme]
+   كل الألوان والمسافات والظلال والخطوط تُعرَّف هنا فقط.
+   ============================================================ */
+
+:root {
+  /* ---------- الثيم الداكن (افتراضي) ---------- */
+  --bg-0: #070b15;            /* خلفية التطبيق */
+  --bg-1: #0b1120;            /* الشريط الجانبي */
+  --bg-2: #101830;            /* البطاقات */
+  --bg-3: #16203c;            /* عناصر مرتفعة / hover */
+  --bg-4: #1c2949;            /* أعمق طبقة */
+  --bg-inset: #0a0f1e;        /* حُفر (مثل log-viewer) */
+
+  --glass: rgba(16, 24, 48, 0.72);
+  --glass-strong: rgba(11, 17, 32, 0.88);
+
+  --border-1: rgba(148, 163, 200, 0.13);
+  --border-2: rgba(148, 163, 200, 0.22);
+
+  --text-1: #e9eefb;          /* نص أساسي */
+  --text-2: #b7c2dc;          /* نص ثانوي */
+  --text-3: #8491ad;          /* نص خافت */
+  --text-inv: #ffffff;
+
+  /* الهوية — تدرج بنفسجي/أزرق */
+  --brand-1: #6366f1;         /* indigo */
+  --brand-2: #8b5cf6;         /* violet */
+  --brand-3: #22d3ee;         /* cyan (لمسات) */
+  --brand-grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  --brand-soft: rgba(99, 102, 241, 0.16);
+  --brand-glow: rgba(99, 102, 241, 0.35);
+
+  /* ألوان الحالة */
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.14);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.14);
+  --bad: #f87171;
+  --bad-soft: rgba(248, 113, 113, 0.14);
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, 0.14);
+  --idle: #94a3b8;
+  --idle-soft: rgba(148, 163, 184, 0.14);
+
+  /* لوحة الرسوم البيانية */
+  --chart-blue: #5aa2e8;
+  --chart-amber: #e8b34c;
+  --chart-emerald: #3ecf8e;
+  --chart-rose: #e8637d;
+  --chart-cyan: #39c5cf;
+  --chart-violet: #a882e8;
+  --chart-slate: #8496bd;
+  --chart-teal: #4fd1b0;
+
+  --shadow-1: 0 1px 2px rgba(2, 6, 18, 0.35);
+  --shadow-2: 0 8px 24px -6px rgba(2, 6, 18, 0.55);
+  --shadow-3: 0 18px 48px -12px rgba(2, 6, 18, 0.65);
+
+  --focus-ring: 0 0 0 3px rgba(99, 102, 241, 0.35);
+
+  /* ---------- الخطوط ---------- */
+  --font-sans: "Segoe UI", "Noto Sans Arabic", system-ui, -apple-system,
+    "Helvetica Neue", Tahoma, Arial, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", "Fira Code", Consolas,
+    "SF Mono", Menlo, monospace;
+
+  /* ---------- المقاسات ---------- */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 22px;
+  --r-full: 999px;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+
+  --sidebar-w: 264px;
+  --topbar-h: 60px;
+
+  --fs-xs: 11.5px;
+  --fs-sm: 12.5px;
+  --fs-md: 13.5px;
+  --fs-lg: 15px;
+  --fs-xl: 18px;
+  --fs-2xl: 23px;
+
+  --tr-fast: 0.14s cubic-bezier(0.33, 1, 0.68, 1);
+  --tr-med: 0.28s cubic-bezier(0.33, 1, 0.68, 1);
+}
+
+/* ---------- الثيم الفاتح ---------- */
+[data-theme="light"] {
+  --bg-0: #eef1f8;
+  --bg-1: #ffffff;
+  --bg-2: #ffffff;
+  --bg-3: #f2f5fb;
+  --bg-4: #e8ecf6;
+  --bg-inset: #f6f8fc;
+
+  --glass: rgba(255, 255, 255, 0.78);
+  --glass-strong: rgba(255, 255, 255, 0.92);
+
+  --border-1: rgba(23, 37, 66, 0.10);
+  --border-2: rgba(23, 37, 66, 0.16);
+
+  --text-1: #1b2540;
+  --text-2: #45536f;
+  --text-3: #6d7a94;
+  --text-inv: #ffffff;
+
+  --brand-1: #4f6df5;
+  --brand-2: #7c4ef0;
+  --brand-3: #0891b2;
+  --brand-grad: linear-gradient(135deg, #4f6df5 0%, #7c4ef0 100%);
+  --brand-soft: rgba(79, 109, 245, 0.10);
+  --brand-glow: rgba(79, 109, 245, 0.25);
+
+  --ok: #059669;
+  --ok-soft: rgba(5, 150, 105, 0.10);
+  --warn: #b45309;
+  --warn-soft: rgba(180, 83, 9, 0.10);
+  --bad: #dc2626;
+  --bad-soft: rgba(220, 38, 38, 0.10);
+  --info: #2563eb;
+  --info-soft: rgba(37, 99, 235, 0.10);
+  --idle: #64748b;
+  --idle-soft: rgba(100, 116, 139, 0.12);
+
+  --chart-blue: #3b82f6;
+  --chart-amber: #d97706;
+  --chart-emerald: #059669;
+  --chart-rose: #e11d48;
+  --chart-cyan: #0891b2;
+  --chart-violet: #7c3aed;
+  --chart-slate: #64748b;
+  --chart-teal: #0d9488;
+
+  --shadow-1: 0 1px 2px rgba(23, 37, 66, 0.08);
+  --shadow-2: 0 8px 24px -8px rgba(23, 37, 66, 0.16);
+  --shadow-3: 0 18px 48px -16px rgba(23, 37, 66, 0.22);
+
+  --focus-ring: 0 0 0 3px rgba(79, 109, 245, 0.25);
+}

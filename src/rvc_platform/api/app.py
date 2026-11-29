@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -244,22 +244,37 @@ def create_app() -> FastAPI:
     app.include_router(realtime.router)
     app.include_router(tunnel.router)
 
-    # ---- static web SPA ----
+    # ---- static web UI (multi-page dashboard) ----
     web_dir = Path(__file__).resolve().parent.parent / "web"
     if web_dir.is_dir():
         app.mount("/static", StaticFiles(directory=str(web_dir)), name="static")
 
-        @app.get("/")
-        async def index() -> FileResponse:
-            return FileResponse(web_dir / "index.html")
+        # صفحات لوحة التحكم متعددة الصفحات — روابط نظيفة بلا امتداد.
+        # تُسجَّل بعد كل مسارات /api وم Mount الـ static فلا تتعارض معها.
+        dashboard_pages = frozenset({
+            "dashboard", "analytics", "monitor", "models", "evaluate",
+            "convert", "batch", "history", "realtime", "optimizer",
+            "sessions", "training", "hf", "settings", "guide",
+        })
 
-        @app.get("/favicon.ico")
+        @app.get("/", include_in_schema=False)
+        async def index() -> FileResponse:
+            return FileResponse(web_dir / "dashboard.html")
+
+        @app.get("/favicon.ico", include_in_schema=False)
         async def favicon() -> Response:
             # 204 MUST be bodyless — a JSONResponse would emit stray body bytes
             # and poison HTTP/1.1 keep-alive framing (reproduced live: the next
             # request on the same connection dies with "Response content
             # longer than Content-Length").
             return Response(status_code=204)
+
+        @app.get("/{page}", include_in_schema=False)
+        async def dashboard_page(page: str) -> FileResponse:
+            target = web_dir / f"{page}.html"
+            if page in dashboard_pages and target.is_file():
+                return FileResponse(target)
+            raise HTTPException(status_code=404, detail="page not found")
 
     @app.on_event("startup")
     async def on_startup() -> None:
