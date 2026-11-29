@@ -150,7 +150,12 @@ export class ConnQuality {
     this._lastPongAt = 0;
   }
   notePong(rttMs, nowMs = performance.now()) {
-    this.rttEwma = this.rttEwma == null ? rttMs : 0.9 * this.rttEwma + 0.1 * rttMs;
+    if (this.rttEwma == null) {
+      this.rttEwma = rttMs;
+    } else {
+      const alpha = rttMs < this.rttEwma ? 0.35 : 0.15;
+      this.rttEwma = (1 - alpha) * this.rttEwma + alpha * rttMs;
+    }
     this._lastPongAt = nowMs;
     this._misses = 0;
   }
@@ -164,9 +169,9 @@ export class ConnQuality {
     if (this.rttEwma == null) return this.level;
     const r = this.rttEwma;
     let want;
-    if (r < 160) want = 0;
-    else if (r < 320) want = 1;
-    else if (r < 480) want = 2;
+    if (r < 220) want = 0;
+    else if (r < 450) want = 1;
+    else if (r < 900) want = 2;
     else want = 3;
     if (want === this.level) { this._pend = null; return this.level; }
     if (this._pend === want) { this.level = want; this._pend = null; }

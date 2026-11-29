@@ -107,6 +107,11 @@ class RealtimeSession:
         out = np.clip(audio, -1.0, 1.0)
         return (out * 32767.0).astype(np.int16).tobytes()
 
+    def empty_block_bytes(self) -> bytes:
+        tgt_unit = max(1, self.engine.tgt_sr // 100)
+        out_samples = self.engine.block_units * tgt_unit
+        return bytes(out_samples * 2)
+
     def stats(self) -> dict:
         engine_stats = self.engine.latency()
         # true wire latency = engine inference + block transport bridge

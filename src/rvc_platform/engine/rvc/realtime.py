@@ -410,7 +410,7 @@ class RealTimeRVC:
         else:
             self._silent_blocks = 0
 
-        if self._silent_blocks >= 3:
+        if self._silent_blocks >= 2:
             if self.if_f0 == 1:
                 shift = self.block_units
                 self.cache_pitch[:-shift] = self.cache_pitch[shift:].clone()

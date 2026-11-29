@@ -185,6 +185,42 @@ async def realtime_ws(ws: WebSocket) -> None:
         return
     await ws.accept()
     session = None
+    send_lock = asyncio.Lock()
+    audio_queue: asyncio.Queue[tuple[Any, bytes] | None] = asyncio.Queue()
+
+    async def send_json(payload: dict[str, Any]) -> None:
+        async with send_lock:
+            await ws.send_json(payload)
+
+    async def send_bytes(payload: bytes) -> None:
+        async with send_lock:
+            await ws.send_bytes(payload)
+
+    async def audio_worker() -> None:
+        while True:
+            item = await audio_queue.get()
+            if item is None:
+                audio_queue.task_done()
+                break
+            sess, data = item
+            try:
+                # If blocks backed up (>3 blocks ahead), fast-skip stale frames to prevent multi-second RTT snowball
+                if audio_queue.qsize() >= 3:
+                    out = sess.empty_block_bytes()
+                else:
+                    out = await asyncio.to_thread(sess.process, data)
+                await send_bytes(out)
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("realtime audio worker failed")
+                try:
+                    await send_json({"type": "error", "message": str(exc)})
+                except Exception:
+                    pass
+                break
+            finally:
+                audio_queue.task_done()
+
+    worker_task = asyncio.create_task(audio_worker())
     try:
         while True:
             message = await ws.receive()
@@ -194,11 +230,17 @@ async def realtime_ws(ws: WebSocket) -> None:
                 try:
                     control = json.loads(message["text"])
                 except json.JSONDecodeError:
-                    await ws.send_json({"type": "error", "message": "bad json"})
+                    await send_json({"type": "error", "message": "bad json"})
                     continue
                 kind = control.get("type")
                 if kind == "start":
                     if session is not None:
+                        while not audio_queue.empty():
+                            try:
+                                audio_queue.get_nowait()
+                                audio_queue.task_done()
+                            except asyncio.QueueEmpty:
+                                break
                         svc["realtime"].close(session)
                     # optional per-session block size (60..500 ms) — lets the
                     # client trade latency against GPU headroom without a
@@ -208,18 +250,22 @@ async def realtime_ws(ws: WebSocket) -> None:
                         session = svc["realtime"].new_session(requested_block_ms)
                     except RealtimeError as exc:
                         session = None
-                        await ws.send_json({"type": "error", "message": str(exc)})
+                        await send_json({"type": "error", "message": str(exc)})
                         continue
                     try:
-                        hello = session.load(control.get("model"), control.get("settings") or {})
-                        await ws.send_json({"type": "started", **hello})
+                        hello = await asyncio.to_thread(
+                            session.load,
+                            control.get("model"),
+                            control.get("settings") or {},
+                        )
+                        await send_json({"type": "started", **hello})
                     except Exception as exc:
                         svc["realtime"].close(session)
                         session = None
-                        await ws.send_json({"type": "error", "message": str(exc)})
+                        await send_json({"type": "error", "message": str(exc)})
                 elif kind == "settings" and session is not None:
                     session.update(control.get("settings") or {})
-                    await ws.send_json({"type": "settings_applied"})
+                    await send_json({"type": "settings_applied"})
                 elif kind == "rtt" and session is not None:
                     # client-measured round-trip of a played block (ms) — feeds
                     # client_rtt_p95_ms in /stats (was never populated before).
@@ -231,33 +277,38 @@ async def realtime_ws(ws: WebSocket) -> None:
                         session.client_reported_rtt_ms.append(rtt_ms)
                         del session.client_reported_rtt_ms[:-20]
                 elif kind == "ping":
-                    await ws.send_json({
+                    pong_payload: dict[str, Any] = {
                         "type": "pong",
                         "blocks": session.blocks if session else 0,
                         "guard_status": session.engine.speaker_guard.last_reason if session else "silence",
                         "speaker_locked": (session.engine.speaker_guard.profile is not None) if session else False,
                         "voiceprint_enabled": session.engine.voiceprint_enabled if session else False,
-                    })
+                    }
+                    if "ts" in control:
+                        pong_payload["ts"] = control["ts"]
+                    await send_json(pong_payload)
                 elif kind == "stats":
-                    await ws.send_json({"type": "stats", **(session.stats() if session else {})})
+                    await send_json({"type": "stats", **(session.stats() if session else {})})
                 else:
-                    await ws.send_json({"type": "error", "message": f"unknown control {kind}"})
+                    await send_json({"type": "error", "message": f"unknown control {kind}"})
             elif "bytes" in message and message["bytes"] is not None:
                 if session is None:
-                    await ws.send_json({"type": "error", "message": "send {type:start} first"})
+                    await send_json({"type": "error", "message": "send {type:start} first"})
                     continue
-                data = message["bytes"]
-                # inference runs in a worker thread; the loop stays responsive
-                out = await asyncio.to_thread(session.process, data)
-                await ws.send_bytes(out)
+                await audio_queue.put((session, message["bytes"]))
     except WebSocketDisconnect:
         pass
     except Exception as exc:  # noqa: BLE001 - report then clean up
         logger.exception("realtime ws failed")
         try:
-            await ws.send_json({"type": "error", "message": str(exc)})
+            await send_json({"type": "error", "message": str(exc)})
         except Exception:
             pass
     finally:
+        try:
+            await audio_queue.put(None)
+            await asyncio.wait_for(worker_task, timeout=2.0)
+        except Exception:
+            worker_task.cancel()
         if session is not None:
             svc["realtime"].close(session)

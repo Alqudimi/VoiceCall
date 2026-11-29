@@ -59,9 +59,10 @@ def test_realtime_ws_full_session(rt_client):
         }))
         reply = json.loads(ws.receive_text())
         assert reply["type"] == "settings_applied"
-        ws.send_text(json.dumps({"type": "ping"}))
+        ws.send_text(json.dumps({"type": "ping", "ts": 1234.5}))
         pong = json.loads(ws.receive_text())
         assert pong["type"] == "pong"
+        assert pong["ts"] == 1234.5
         assert pong["voiceprint_enabled"] is False
         ws.send_text(json.dumps({"type": "stats"}))
         stats = json.loads(ws.receive_text())

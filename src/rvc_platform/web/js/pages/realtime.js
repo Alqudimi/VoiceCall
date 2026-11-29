@@ -1817,6 +1817,8 @@ async function startSession(state, ui) {
     if (state.recorder && !txSilent) state.recorder.push("dry", resampleLinear(activeBlock, inRate, state.outCtx.sampleRate));
     const int16 = floatToInt16(pcm);
     if (state.ws && state.ws.readyState() === WebSocket.OPEN) {
+      const wsBuffered = state.ws.socket?.bufferedAmount || 0;
+      if (wsBuffered > 98304) return;
       state.pendingTs.push(performance.now());
       if (state.pendingTs.length > 8) state.pendingTs.shift();
       state.blocksSent += 1;
@@ -1839,7 +1841,7 @@ async function startSession(state, ui) {
     if (!state.ws || state.phase !== "streaming") return;
     const now = performance.now();
     state.pingSentAt = now;
-    state.ws.sendText({ type: "ping" });
+    state.ws.sendText({ type: "ping", ts: now });
     // مهلة pong: تُقاس منذ آخر pong فعلي أو منذ فتح هذا الاتصال — لا إيجابيات كاذبة
     // عند أول نبضة قبل وصول أول pong (كان الخطأ الأصلي يعيد الاتصال فورًا).
     const anchor = Math.max(state.quality.lastPongAt || 0, state._pongBaseline || 0);
@@ -1891,6 +1893,9 @@ function openStream(state, ui, modelName, alive) {
       ui.model.disabled = true;
       state.reconnect.attempts = 0; // اتصال ناجح → تصفير ميزانية المحاولات
       logEvt(state, ui, `${S("اتصال ناجح — الخادم جاهز", "Connected — server ready")} (${msg.model || modelName})`, "ok");
+      const pingNow = performance.now();
+      state.pingSentAt = pingNow;
+      ws.sendText({ type: "ping", ts: pingNow });
     } else if (msg.type === "settings_applied") {
       flashApplied(ui);
     } else if (msg.type === "stats") {
@@ -1900,7 +1905,9 @@ function openStream(state, ui, modelName, alive) {
     } else if (msg.type === "pong") {
       state.serverBlocks = msg.blocks ?? 0;
       if (ui.srvBlocks) ui.srvBlocks.textContent = String(state.serverBlocks);
-      const rtt = state.pingSentAt ? performance.now() - state.pingSentAt : 0;
+      const rtt = Number.isFinite(msg.ts)
+        ? performance.now() - msg.ts
+        : (state.pingSentAt ? performance.now() - state.pingSentAt : 0);
       if (rtt > 0) {
         state.quality.notePong(rtt);
         state.pingHist.push(rtt);
