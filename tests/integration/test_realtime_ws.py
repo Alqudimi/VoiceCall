@@ -53,12 +53,20 @@ def test_realtime_ws_full_session(rt_client):
             assert len(out) == out_per_block * 2, "int16 mono at model sr"
 
         # control frames
-        ws.send_text(json.dumps({"type": "settings", "settings": {"pitch_shift": 3}}))
+        ws.send_text(json.dumps({
+            "type": "settings",
+            "settings": {"pitch_shift": 3, "voiceprint_enabled": False},
+        }))
         reply = json.loads(ws.receive_text())
         assert reply["type"] == "settings_applied"
+        ws.send_text(json.dumps({"type": "ping"}))
+        pong = json.loads(ws.receive_text())
+        assert pong["type"] == "pong"
+        assert pong["voiceprint_enabled"] is False
         ws.send_text(json.dumps({"type": "stats"}))
         stats = json.loads(ws.receive_text())
         assert stats["type"] == "stats"
+        assert stats["voiceprint_enabled"] is False
         assert stats["blocks"] >= 8
         assert stats["server"]["count"] >= 8
         assert stats["server"]["avg_ms"] > 0

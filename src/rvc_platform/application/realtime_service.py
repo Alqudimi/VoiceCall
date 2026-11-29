@@ -81,12 +81,13 @@ class RealtimeSession:
             "model": info.name,
             "latency_budget_ms": self.cfg.block_ms,
             "speaker_locked": self.engine.speaker_guard.profile is not None,
+            "voiceprint_enabled": self.engine.voiceprint_enabled,
         }
 
     @staticmethod
     def _filter_settings(settings: dict[str, Any]) -> dict[str, Any]:
         allowed = {"pitch_shift", "index_rate", "f0_method", "rms_mix_rate",
-                   "silence_threshold_db", "strict_isolation"}
+                   "silence_threshold_db", "strict_isolation", "voiceprint_enabled"}
         filtered = {k: v for k, v in settings.items() if k in allowed and v is not None}
         if "speaker_profile" in settings:
             filtered["speaker_profile"] = settings["speaker_profile"]
@@ -130,6 +131,7 @@ class RealtimeSession:
             "engine_status": self.engine.status,
             "guard_status": self.engine.speaker_guard.last_reason,
             "speaker_locked": self.engine.speaker_guard.profile is not None,
+            "voiceprint_enabled": self.engine.voiceprint_enabled,
         }
 
 

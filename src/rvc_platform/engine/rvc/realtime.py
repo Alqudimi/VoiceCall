@@ -100,6 +100,7 @@ class RealTimeRVC:
         self.rms_mix_rate = 0.0
         self.silence_threshold_db = silence_threshold_db
         self.strict_isolation = False
+        self.voiceprint_enabled = True
         self.speaker_guard = SpeakerGuard()
         # ---- instrumentation ----
         self._records: deque[LatencyRecord] = deque(maxlen=512)
@@ -226,6 +227,8 @@ class RealTimeRVC:
                 self.silence_threshold_db = float(kwargs["silence_threshold_db"])
             if "strict_isolation" in kwargs:
                 self.strict_isolation = bool(kwargs["strict_isolation"])
+            if "voiceprint_enabled" in kwargs:
+                self.voiceprint_enabled = bool(kwargs["voiceprint_enabled"])
             if "speaker_profile" in kwargs:
                 prof = kwargs["speaker_profile"]
                 if prof is None:
@@ -339,9 +342,10 @@ class RealTimeRVC:
             threshold_db = self.silence_threshold_db
             rms_mix_rate = self.rms_mix_rate
             strict_isolation = self.strict_isolation
+            voiceprint_enabled = self.voiceprint_enabled
         block = block.astype(np.float32, copy=True)
         accepted, _guard_reason = self.speaker_guard.evaluate(
-            block, threshold_db, strict=strict_isolation
+            block, threshold_db, strict=strict_isolation, voiceprint=voiceprint_enabled
         )
         if not accepted:
             block.fill(0.0)
@@ -470,7 +474,7 @@ class RealTimeRVC:
         )
         self._blocks += 1
         out_np = result.cpu().numpy().astype(np.float32)
-        if strict_isolation and accepted:
+        if strict_isolation and accepted and voiceprint_enabled:
             self.speaker_guard.record_output(out_np, self.tgt_sr)
         return out_np
 

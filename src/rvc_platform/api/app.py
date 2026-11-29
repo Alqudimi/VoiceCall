@@ -31,6 +31,7 @@ from rvc_platform.infrastructure.config.loader import get_config
 from rvc_platform.infrastructure.logging.setup import setup_logging
 from rvc_platform.infrastructure.paths import get_paths
 from rvc_platform.infrastructure.persistence.model_repository import ModelRepository
+from rvc_platform.infrastructure.persistence.voiceprint_repository import VoiceprintRepository
 from rvc_platform.infrastructure.processes.manager import ProcessManager
 from rvc_platform.infrastructure.security.auth import TokenAuth
 from rvc_platform.utils.device import select_device
@@ -125,6 +126,7 @@ def create_app() -> FastAPI:
     inference_engine = RVCInferenceEngine(profile, audio_engine)
 
     repository = ModelRepository(paths.models)
+    voiceprint_repository = VoiceprintRepository(paths.data)
     model_service = ModelService(repository, inference_engine,
                                  max_upload_mb=config.server.max_upload_mb)
     # env-driven HuggingFace default voice model (eng7mi/Iraqi-v3 by default):
@@ -210,6 +212,7 @@ def create_app() -> FastAPI:
         "training": training_service,
         "optimizer": optimizer_service,
         "realtime": realtime_service,
+        "voiceprints": voiceprint_repository,
         "tunnel": tunnel_service,
         "processes": process_manager,
         "system": system_service,

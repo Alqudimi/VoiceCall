@@ -22,13 +22,13 @@
 import { S } from "../core/i18n.js";
 import { initShell } from "../core/shell.js";
 import {
-  get, post, openRealtimeWS, setUnloadGuard, f0MethodSelect, ENGINE_LABELS,
+  get, post, del, openRealtimeWS, setUnloadGuard, f0MethodSelect, ENGINE_LABELS,
 } from "../core/api.js";
 import {
   el, icon, qs, clear, clamp, fmtNum, fmtMB, fmtMs,
   saveLocal, loadLocal, removeLocal, setBusy,
 } from "../core/dom.js";
-import { toast, confirmDialog } from "../core/ui.js";
+import { toast, confirmDialog, openModal } from "../core/ui.js";
 import { drawSparkline } from "../core/charts.js";
 import {
   WORKLET_CODE, RingHistory, JitterAdaptor, ConnQuality, QUALITY_LABELS,
@@ -127,13 +127,19 @@ const state = {
     f0_method: saved.f0_method || "rmvpe",
     silence_threshold_db: saved.silence_threshold_db ?? -36,
     strict_isolation: saved.strict_isolation !== false,
+    voiceprint_enabled: saved.voiceprint_enabled !== undefined
+      ? Boolean(saved.voiceprint_enabled)
+      : Boolean(loadSavedProfile()),
     speaker_profile: loadSavedProfile(),
   },
   // client-side live controls
   volume: saved.volume ?? 1.0,
   monitor: saved.monitor === true,
   aec: saved.aec !== false,
-  speakerGuard: saved.speakerGuard === true,
+  waitForSilence: saved.waitForSilence === true,
+  interruptOnSpeak: saved.interruptOnSpeak !== undefined
+    ? Boolean(saved.interruptOnSpeak)
+    : (saved.speakerGuard === true ? false : true),
   autoReconnect: saved.autoReconnect !== false,
   pttMode: saved.pttMode === true,
   pttHold: false,
@@ -141,6 +147,8 @@ const state = {
   abHold: false,
   recording: false,
   enrolling: false,
+  voiceprints: [],
+  activeVoiceprintId: null,
   // live session objects
   ws: null,
   stream: null,
@@ -156,6 +164,10 @@ const state = {
   analyserIn: null,
   analyserOut: null,
   recorder: null,
+  activeSources: new Set(),
+  isPlayingUtterance: false,
+  lastBargeInLogAt: 0,
+  utt: { speaking: false, lastSpeechAt: 0, readyToFlushAt: 0, chunks: [], preChunk: null, totalSamples: 0 },
   // stats & instrumentation
   quality: new ConnQuality(),
   jitter: null,
@@ -246,7 +258,11 @@ const ui = {
   volumeVal: qs("#rt-volume-val"),
   monitor: qs("#rt-monitor"),
   aec: qs("#rt-aec"),
-  speakerGuard: qs("#rt-speaker-guard"),
+  voiceprintEnabled: qs("#rt-voiceprint-enabled"),
+  waitSilence: qs("#rt-wait-silence"),
+  waitSilenceHint: qs("#rt-wait-silence-hint"),
+  interruptOnSpeak: qs("#rt-interrupt-on-speak"),
+  interruptHint: qs("#rt-interrupt-hint"),
   strictIsolation: qs("#rt-strict-isolation"),
   autoReconnect: qs("#rt-autoreconnect"),
   pttMode: qs("#rt-ptt-mode"),
@@ -266,6 +282,8 @@ const ui = {
   underruns: qs("#rt-underruns"),
   btnEnroll: qs("#rt-enroll"),
   btnEnrollClear: qs("#rt-enroll-clear"),
+  vpSelect: qs("#rt-vp-select"),
+  btnVpDelete: qs("#rt-vp-delete"),
   spkBadge: qs("#rt-spk-badge"),
   f0: qs("#rt-f0"),
   blocksSent: qs("#rt-blocks-sent"),
@@ -371,14 +389,28 @@ function buildControlsCard() {
       ]),
     ]),
 
+    el("label", { class: "check" }, [
+      el("input", { type: "checkbox", id: "rt-voiceprint-enabled" }),
+      ` ${S("تفعيل البصمة الصوتية (قفل التحويل على صوتك فقط)", "Enable voiceprint lock (restrict conversion to your voice)")} `,
+      el("span", { class: "latin small muted" }, ["Voiceprint Lock"]),
+    ]),
     el("div", { class: "row tight", style: "flex-wrap:wrap" }, [
-      el("span", { class: "badge info dot", id: "rt-spk-badge" }, [S("قفل تلقائي على المتحدث", "Auto speaker lock")]),
+      el("span", { class: "badge info dot", id: "rt-spk-badge" }, [S("البصمة الصوتية معطّلة", "Voiceprint disabled")]),
       el("button", { class: "btn sm", type: "button", id: "rt-enroll" }, [
-        icon("mic", 14), ` ${S("تسجيل بصمة صوتي (3 ثوانٍ)", "Enroll my voice (3 s)")}`,
+        icon("mic", 14), ` ${S("تسجيل بصمة صوتية", "Enroll voiceprint")}`,
       ]),
       el("button", { class: "btn sm ghost", type: "button", id: "rt-enroll-clear" }, [
-        icon("trash", 14), ` ${S("مسح البصمة", "Clear voiceprint")}`,
+        icon("trash", 14), ` ${S("إلغاء تحديد البصمة", "Unselect voiceprint")}`,
       ]),
+    ]),
+    el("div", { class: "row tight", style: "flex-wrap:wrap;align-items:center" }, [
+      el("select", { class: "select", id: "rt-vp-select", style: "flex:1;min-width:200px" }, [
+        el("option", { value: "" }, [S("— لا توجد بصمة محددة (قفل تلقائي عند التفعيل) —", "— No saved voiceprint selected (auto-lock) —")]),
+      ]),
+      el("button", {
+        class: "btn sm ghost", type: "button", id: "rt-vp-delete",
+        disabled: true, title: S("حذف البصمة المحددة نهائيًا من قاعدة البيانات", "Delete selected voiceprint from SQLite"),
+      }, [icon("trash", 14), ` ${S("حذف من القاعدة", "Delete saved")}`]),
     ]),
 
     el("div", { class: "rt-btn-row" }, [
@@ -481,10 +513,21 @@ function buildParamsCard() {
       ` ${S("عزل الصدى والأصوات البعيدة (مستحسن عند استخدام مكبر الصوت)", "Echo cancellation & far-field suppression (recommended with speakers)")} `,
       el("span", { class: "latin small muted" }, ["AEC + Noise Suppression"]),
     ]),
-    el("label", { class: "check" }, [
-      el("input", { type: "checkbox", id: "rt-speaker-guard" }),
-      ` ${S("حماية قصوى ضد إعادة استنساخ صوت المكبر (يكتم الميكروفون أثناء نطق المكبر)", "Maximum anti-feedback protection (mutes the mic while the speaker is active)")} `,
-      el("span", { class: "latin small muted" }, ["Anti-Feedback"]),
+    el("div", { class: "stack tight" }, [
+      el("label", { class: "check" }, [
+        el("input", { type: "checkbox", id: "rt-wait-silence" }),
+        ` ${S("انتظار انتهاء الكلام وصمت قليل قبل إخراج الصوت المستنسخ", "Wait until speech ends & pause briefly before playing output")} `,
+        el("span", { class: "latin small muted" }, ["Turn-End Output"]),
+      ]),
+      el("div", { class: "hint", id: "rt-wait-silence-hint" }, [""]),
+    ]),
+    el("div", { class: "stack tight" }, [
+      el("label", { class: "check" }, [
+        el("input", { type: "checkbox", id: "rt-interrupt-on-speak" }),
+        ` ${S("إيقاف الإخراج فورًا عند التحدث أثناء خروج الصوت", "Stop output immediately when speaking during playback")} `,
+        el("span", { class: "latin small muted" }, ["Barge-in / Anti-Feedback"]),
+      ]),
+      el("div", { class: "hint", id: "rt-interrupt-hint" }, [""]),
     ]),
     el("label", { class: "check" }, [
       el("input", { type: "checkbox", id: "rt-monitor" }),
@@ -639,10 +682,11 @@ window.addEventListener("pagehide", () => {
 /* ============================== تحميل البيانات ============================== */
 
 async function loadAll(state, ui) {
-  const [modelsRes, infoRes, hfRes] = await Promise.allSettled([
+  const [modelsRes, infoRes, hfRes, vpRes] = await Promise.allSettled([
     get("/models"),
     get("/realtime/info"),
     get("/models/hf/status"),
+    get("/realtime/voiceprints"),
   ]);
 
   if (modelsRes.status === "fulfilled") {
@@ -652,6 +696,9 @@ async function loadAll(state, ui) {
   }
   if (infoRes.status === "fulfilled") state.info = infoRes.value;
   state.hf = hfRes.status === "fulfilled" ? hfRes.value : null; // غياب التكامل = إخفاء البطاقة
+  if (vpRes.status === "fulfilled" && vpRes.value) {
+    syncVoiceprintsUI(state, ui, vpRes.value, { applyActive: true });
+  }
 
   fillModelSelect(state, ui);
 
@@ -957,10 +1004,39 @@ function wireLiveControls(ui, state) {
     });
   }
 
-  if (ui.speakerGuard) {
-    ui.speakerGuard.checked = state.speakerGuard;
-    ui.speakerGuard.addEventListener("change", () => {
-      state.speakerGuard = ui.speakerGuard.checked;
+  if (ui.voiceprintEnabled) {
+    ui.voiceprintEnabled.checked = state.settings.voiceprint_enabled;
+    ui.voiceprintEnabled.addEventListener("change", () => {
+      state.settings.voiceprint_enabled = ui.voiceprintEnabled.checked;
+      pushSettings(state, ui);
+      persistSettings(state);
+      renderSpeakerBadge(state, ui);
+    });
+  }
+
+  if (ui.waitSilence) {
+    ui.waitSilence.checked = state.waitForSilence;
+    ui.waitSilence.addEventListener("change", () => {
+      state.waitForSilence = ui.waitSilence.checked;
+      if (!state.waitForSilence) {
+        if (state.utt && state.utt.chunks.length > 0 && state.outCtx) {
+          flushUtterance(state, ui);
+        } else {
+          resetUttState(state);
+        }
+      } else {
+        resetUttState(state);
+      }
+      renderBehaviorHints(state, ui);
+      persistSettings(state);
+    });
+  }
+
+  if (ui.interruptOnSpeak) {
+    ui.interruptOnSpeak.checked = state.interruptOnSpeak;
+    ui.interruptOnSpeak.addEventListener("change", () => {
+      state.interruptOnSpeak = ui.interruptOnSpeak.checked;
+      renderBehaviorHints(state, ui);
       persistSettings(state);
     });
   }
@@ -1016,23 +1092,87 @@ function wireLiveControls(ui, state) {
   }
 
   if (ui.btnEnroll) {
-    ui.btnEnroll.addEventListener("click", () => enrollSpeakerVoice(state, ui));
+    ui.btnEnroll.addEventListener("click", () => openEnrollModal(state, ui));
   }
   if (ui.btnEnrollClear) {
     ui.btnEnrollClear.addEventListener("click", async () => {
       const ok = await confirmDialog({
-        title: S("مسح بصمة الصوت؟", "Clear voiceprint?"),
-        message: S("سيُحذف التعريف بصوتك من هذا المتصفح ويعمل القفل التلقائي على أول متحدث قريب في الجلسة القادمة.", "Your voice identity will be removed from this browser; auto-lock will target the first near speaker in the next session."),
-        confirmText: S("مسح", "Clear"),
+        title: S("إلغاء تحديد البصمة الحالية؟", "Unselect current voiceprint?"),
+        message: S("سيُزال التحديد النشط (تبقى البصمات المحفوظة في قاعدة البيانات متاحة لإعادة الاستخدام).", "The active voiceprint selection will be cleared (saved voiceprints remain in SQLite for reuse)."),
+        confirmText: S("إلغاء التحديد", "Unselect"),
         cancelText: S("إلغاء", "Cancel"),
         danger: true,
       });
       if (!ok) return;
+      try { await post("/realtime/voiceprints/deactivate"); } catch { /* ignore */ }
       saveSpeakerProfile(null);
       state.settings.speaker_profile = null;
+      state.activeVoiceprintId = null;
+      if (ui.vpSelect) ui.vpSelect.value = "";
+      if (ui.btnVpDelete) ui.btnVpDelete.disabled = true;
       pushSettings(state, ui);
       renderSpeakerBadge(state, ui);
-      toast(S("تم مسح بصمة الصوت — سيعمل القفل التلقائي على أول متحدث قريب.", "Voiceprint cleared — auto-lock will target the first near speaker."), "info", 4000);
+      toast(S("تم إلغاء تحديد البصمة النشطة.", "Active voiceprint cleared."), "info", 4000);
+    });
+  }
+  if (ui.vpSelect) {
+    ui.vpSelect.addEventListener("change", async () => {
+      const rawId = ui.vpSelect.value;
+      if (!rawId) {
+        try { await post("/realtime/voiceprints/deactivate"); } catch { /* ignore */ }
+        saveSpeakerProfile(null);
+        state.settings.speaker_profile = null;
+        state.activeVoiceprintId = null;
+        if (ui.btnVpDelete) ui.btnVpDelete.disabled = true;
+        pushSettings(state, ui);
+        renderSpeakerBadge(state, ui);
+        return;
+      }
+      try {
+        const res = await post(`/realtime/voiceprints/${encodeURIComponent(rawId)}/activate`);
+        if (res && res.item) {
+          state.activeVoiceprintId = res.item.id;
+          state.settings.speaker_profile = res.item.profile;
+          saveSpeakerProfile(res.item.profile);
+          state.settings.voiceprint_enabled = true;
+          if (ui.voiceprintEnabled) ui.voiceprintEnabled.checked = true;
+          if (ui.btnVpDelete) ui.btnVpDelete.disabled = false;
+          persistSettings(state);
+          pushSettings(state, ui);
+          renderSpeakerBadge(state, ui);
+          toast(`${S("تم تفعيل البصمة المحفوظة", "Activated saved voiceprint")}: ${res.item.name}`, "ok", 4000);
+        }
+      } catch (err) {
+        toast(err?.message || S("تعذّر تحميل البصمة من قاعدة البيانات", "Failed to load voiceprint"), "error");
+      }
+    });
+  }
+  if (ui.btnVpDelete) {
+    ui.btnVpDelete.addEventListener("click", async () => {
+      const id = ui.vpSelect ? ui.vpSelect.value : "";
+      if (!id) return;
+      const ok = await confirmDialog({
+        title: S("حذف البصمة من قاعدة البيانات؟", "Delete voiceprint from database?"),
+        message: S("سيتم حذف هذه البصمة نهائيًا من قاعدة بيانات SQLite.", "This voiceprint will be permanently deleted from SQLite."),
+        confirmText: S("حذف نهائي", "Delete"),
+        cancelText: S("إلغاء", "Cancel"),
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await del(`/realtime/voiceprints/${encodeURIComponent(id)}`);
+        if (String(state.activeVoiceprintId) === String(id)) {
+          saveSpeakerProfile(null);
+          state.settings.speaker_profile = null;
+          state.activeVoiceprintId = null;
+          pushSettings(state, ui);
+        }
+        await refreshVoiceprints(state, ui);
+        renderSpeakerBadge(state, ui);
+        toast(S("تم حذف البصمة من قاعدة البيانات.", "Voiceprint deleted from database."), "info", 4000);
+      } catch (err) {
+        toast(err?.message || S("تعذّر حذف البصمة", "Failed to delete voiceprint"), "error");
+      }
     });
   }
 
@@ -1078,9 +1218,37 @@ function restoreSettingsUI(state, ui) {
   if (ui.pttMode) ui.pttMode.checked = state.pttMode;
   if (ui.autoReconnect) ui.autoReconnect.checked = state.autoReconnect;
   if (ui.strictIsolation) ui.strictIsolation.checked = state.settings.strict_isolation;
+  if (ui.voiceprintEnabled) ui.voiceprintEnabled.checked = state.settings.voiceprint_enabled;
   if (ui.aec) ui.aec.checked = state.aec;
-  if (ui.speakerGuard) ui.speakerGuard.checked = state.speakerGuard;
+  if (ui.waitSilence) ui.waitSilence.checked = state.waitForSilence;
+  if (ui.interruptOnSpeak) ui.interruptOnSpeak.checked = state.interruptOnSpeak;
   if (ui.monitor) ui.monitor.checked = state.monitor;
+  renderBehaviorHints(state, ui);
+}
+
+function renderBehaviorHints(state, ui) {
+  if (ui.waitSilenceHint) {
+    ui.waitSilenceHint.textContent = state.waitForSilence
+      ? S(
+        "الوضع النشط: لن يبدأ إخراج الصوت المستنسخ إلا بعد أن تنتهي من الكلام وتصمت قليلًا (~600ms).",
+        "Active: cloned voice waits until you finish speaking and pause briefly (~600ms).",
+      )
+      : S(
+        "الوضع النشط: إخراج لحظي فوري أثناء الكلام (كما هو معتاد).",
+        "Active: instant real-time streaming while speaking (default).",
+      );
+  }
+  if (ui.interruptHint) {
+    ui.interruptHint.textContent = state.interruptOnSpeak
+      ? S(
+        "الوضع النشط: إذا تحدثت أثناء خروج الصوت، يتوقف الإخراج فورًا ويلتقط كلامك الجديد.",
+        "Active: speaking during playback stops output immediately and captures your new speech.",
+      )
+      : S(
+        "الوضع النشط: يستمر بإخراج الصوت حتى ينتهي، ويكتم الميكروفون مؤقتًا أثناء الإخراج حتى لا يعيد إدخاله.",
+        "Active: output continues to completion while muting the mic so speaker audio is not re-captured.",
+      );
+  }
 }
 
 function setToneUI(ui, p, v) {
@@ -1169,6 +1337,7 @@ function settingsPayload(state) {
     rms_mix_rate: state.settings.rms_mix_rate,
     silence_threshold_db: state.settings.silence_threshold_db,
     strict_isolation: state.settings.strict_isolation,
+    voiceprint_enabled: state.settings.voiceprint_enabled,
     speaker_profile: state.settings.speaker_profile || null,
   };
 }
@@ -1183,10 +1352,12 @@ function persistSettings(state) {
     f0_method: state.settings.f0_method,
     silence_threshold_db: state.settings.silence_threshold_db,
     strict_isolation: state.settings.strict_isolation,
+    voiceprint_enabled: state.settings.voiceprint_enabled,
     volume: state.volume,
     monitor: state.monitor,
     aec: state.aec,
-    speakerGuard: state.speakerGuard,
+    waitForSilence: state.waitForSilence,
+    interruptOnSpeak: state.interruptOnSpeak,
     autoReconnect: state.autoReconnect,
     pttMode: state.pttMode,
   });
@@ -1453,6 +1624,9 @@ async function startSession(state, ui) {
   state.nextTime = 0;
   state.nextTimeMon = 0;
   state.speakerBusyUntil = 0;
+  state.isPlayingUtterance = false;
+  state.activeSources = new Set();
+  resetUttState(state);
   state.outGain = state.outCtx.createGain();
   state.outGain.gain.value = state.volume;
   state.limiter = makeLimiter(state.outCtx);
@@ -1562,19 +1736,64 @@ async function startSession(state, ui) {
     const block = ev.data;
     if (!(block instanceof Float32Array)) return;
 
-    const speakerActive = Boolean(
-      state.speakerGuard && state.outCtx && state.outCtx.currentTime < state.speakerBusyUntil,
-    );
+    const now = performance.now();
+    const rms = rmsOf(block);
+    const inDb = 20 * Math.log10(rms + 1e-9);
     // كتم يدوي أو وضع PTT دون ضغط: أرسل صمتًا (يحفظ استمرارية الخادم)
     const txSilent = state.muted || (state.pttMode && !state.pttHold);
-    let activeBlock = speakerActive ? new Float32Array(block.length) : block;
-    if (txSilent) activeBlock = new Float32Array(block.length);
+    const speakerAudible = Boolean(state.outCtx && state.outCtx.currentTime < state.speakerBusyUntil);
+    const speakerMuteMic = !state.interruptOnSpeak && speakerAudible;
 
-    const rms = rmsOf(block);
+    // إذا فُعّل إيقاف الإخراج عند التحدث: أوقف أي إخراج جارٍ فورًا عند رصد كلام جديد
+    if (state.interruptOnSpeak && !txSilent && inDb >= state.settings.silence_threshold_db) {
+      if (state.isPlayingUtterance || (state.waitForSilence && speakerAudible)) {
+        stopActivePlayback(state);
+        if (now - (state.lastBargeInLogAt || 0) > 800) {
+          state.lastBargeInLogAt = now;
+          logEvt(state, ui, S("تم إيقاف الإخراج فورًا لبدء كلام جديد", "Output stopped immediately for new speech"), "info");
+        }
+      }
+    }
+
+    let activeBlock = (speakerMuteMic || txSilent) ? new Float32Array(block.length) : block;
+
     updateMeter(ui, "in", rms);
 
+    // وضع الانتظار حتى انتهاء الكلام وصمت قليل: تتبّع بداية ونهاية الجملة
+    if (state.waitForSilence) {
+      if (speakerMuteMic || txSilent) {
+        if (state.utt.speaking) {
+          if (state.utt.chunks.length) flushUtterance(state, ui);
+          else resetUttState(state);
+        }
+      } else {
+        const gateDb = state.settings.silence_threshold_db;
+        if (!state.utt.speaking) {
+          if (inDb >= gateDb) {
+            state.utt.speaking = true;
+            state.utt.lastSpeechAt = now;
+            state.utt.readyToFlushAt = 0;
+          }
+        } else if (inDb >= gateDb - 4) {
+          state.utt.lastSpeechAt = now;
+          state.utt.readyToFlushAt = 0;
+        } else {
+          const silenceMs = now - state.utt.lastSpeechAt;
+          const waitMs = Math.max(550, state.blockMs * 2);
+          if (silenceMs >= waitMs) {
+            if (state.utt.readyToFlushAt === 0) {
+              state.utt.readyToFlushAt = now + Math.min(260, state.blockMs);
+            }
+            if (now >= state.utt.readyToFlushAt || state.pendingTs.length === 0) {
+              flushUtterance(state, ui);
+            }
+          }
+        }
+      }
+    }
+
     // مسار المراقبة/مقارنة A-B: جدولة الصوت الأصلي عبر monGain
-    if ((state.monitor || state.abHold) && state.outCtx && state.monGain && !speakerActive) {
+    if ((state.monitor || state.abHold) && state.outCtx && state.monGain && !speakerMuteMic) {
       const ctx = state.outCtx;
       if (ctx.state === "suspended") ctx.resume().catch(() => {});
       const outRate = ctx.sampleRate;
@@ -1714,50 +1933,28 @@ function openStream(state, ui, modelName, alive) {
     const blockSec = floats.length / outRate;
     state.jitter?.noteArrival(performance.now());
 
-    // تخطي الفائض الصامت إذا تراكم المخزن (تشافي ذاتي للكمون)
-    if (state.nextTime > 0 && state.nextTime - ctx.currentTime > Math.max(0.65, 4 * blockSec) && rms < 0.004) {
-      if (state.pendingTs.length) state.pendingTs.shift();
-      state.blocksReceived += 1;
-      if (ui.blocksRecv) ui.blocksRecv.textContent = String(state.blocksReceived);
-      return;
+    if (state.waitForSilence) {
+      if (state.utt.speaking || state.utt.readyToFlushAt > 0 || rms > 0.002) {
+        state.utt.chunks.push(floats);
+        state.utt.totalSamples += floats.length;
+        if (state.utt.totalSamples >= outRate * 45) {
+          flushUtterance(state, ui);
+        } else if (state.utt.readyToFlushAt > 0 && state.pendingTs.length <= 1) {
+          flushUtterance(state, ui);
+        }
+      } else {
+        state.utt.preChunk = rms > 0.0005 ? floats : null;
+      }
+    } else {
+      const skipped = scheduleStreamBlock(state, ui, floats, rms, outRate, blockSec);
+      if (skipped) {
+        if (state.pendingTs.length) state.pendingTs.shift();
+        state.blocksReceived += 1;
+        if (ui.blocksRecv) ui.blocksRecv.textContent = String(state.blocksReceived);
+        return;
+      }
     }
 
-    let needsFadeIn = false;
-    if (state.nextTime === 0) {
-      state.nextTime = ctx.currentTime + Math.max(0.18, PREQUEUE_BLOCKS * blockSec);
-      needsFadeIn = true;
-    } else if (state.nextTime < ctx.currentTime + 0.004) {
-      // underrun: الفجوة وصلت قبل موعد التشغيل — سجّلها ووسّع الامتصاص
-      state.underruns += 1;
-      const grew = state.jitter?.noteUnderrun();
-      if (ui.underruns) ui.underruns.textContent = String(state.underruns);
-      if (grew) logEvt(state, ui, S(`وسّع مخزن الامتصاص إلى ${grew} كتل (underrun)`, `Jitter buffer grew to ${grew} blocks (underrun)`), "warn");
-      const gap = ctx.currentTime - state.nextTime;
-      state.nextTime = ctx.currentTime + (gap > 0.35
-        ? Math.max(0.18, PREQUEUE_BLOCKS * blockSec)
-        : Math.max(0.06, 0.75 * blockSec));
-      needsFadeIn = true;
-    }
-    state.jitter?.noteScheduled(state.nextTime - ctx.currentTime);
-    if (needsFadeIn) {
-      const fadeSamples = Math.min(floats.length, Math.round(outRate * 0.004));
-      for (let i = 0; i < fadeSamples; i++) floats[i] *= i / fadeSamples;
-    }
-
-    const audioBuffer = ctx.createBuffer(1, floats.length, outRate);
-    audioBuffer.copyToChannel(floats, 0);
-    const src = ctx.createBufferSource();
-    src.buffer = audioBuffer;
-    // تصحيح انزلاق تدريجي (drift): playbackRate محدود ±0.5%
-    if (state.jitter && state.jitter.driftCorr !== 1) {
-      src.playbackRate.value = clamp(state.jitter.driftCorr, 0.995, 1.005);
-    }
-    src.connect(state.outGain);
-    src.start(state.nextTime);
-    if (rms > 0.012 && state.volume > 0.02) {
-      state.speakerBusyUntil = Math.max(state.speakerBusyUntil, state.nextTime + blockSec + 0.14);
-    }
-    state.nextTime += blockSec;
     if (ctx.state === "suspended") checkPlaybackHealth(state, ui);
     if (state.volume <= 0.001 && !state.zeroVolWarned) {
       state.zeroVolWarned = true;
@@ -1800,6 +1997,146 @@ function openStream(state, ui, modelName, alive) {
   };
 }
 
+function resetUttState(state) {
+  state.utt = {
+    speaking: false,
+    lastSpeechAt: 0,
+    readyToFlushAt: 0,
+    chunks: [],
+    preChunk: null,
+    totalSamples: 0,
+  };
+}
+
+function stopActivePlayback(state) {
+  if (state.activeSources) {
+    for (const src of state.activeSources) {
+      try {
+        src.onended = null;
+        src.stop();
+      } catch { /* already stopped */ }
+    }
+    state.activeSources.clear();
+  }
+  state.nextTime = 0;
+  state.speakerBusyUntil = 0;
+  state.isPlayingUtterance = false;
+}
+
+function scheduleStreamBlock(state, ui, floats, rms, outRate, blockSec) {
+  const ctx = state.outCtx;
+  if (!ctx) return true;
+
+  // تخطي الفائض الصامت إذا تراكم المخزن (تشافي ذاتي للكمون)
+  if (state.nextTime > 0 && state.nextTime - ctx.currentTime > Math.max(0.65, 4 * blockSec) && rms < 0.004) {
+    return true;
+  }
+
+  let needsFadeIn = false;
+  if (state.nextTime === 0) {
+    state.nextTime = ctx.currentTime + Math.max(0.18, PREQUEUE_BLOCKS * blockSec);
+    needsFadeIn = true;
+  } else if (state.nextTime < ctx.currentTime + 0.004) {
+    // underrun: الفجوة وصلت قبل موعد التشغيل — سجّلها ووسّع الامتصاص
+    state.underruns += 1;
+    const grew = state.jitter?.noteUnderrun();
+    if (ui.underruns) ui.underruns.textContent = String(state.underruns);
+    if (grew) logEvt(state, ui, S(`وسّع مخزن الامتصاص إلى ${grew} كتل (underrun)`, `Jitter buffer grew to ${grew} blocks (underrun)`), "warn");
+    const gap = ctx.currentTime - state.nextTime;
+    state.nextTime = ctx.currentTime + (gap > 0.35
+      ? Math.max(0.18, PREQUEUE_BLOCKS * blockSec)
+      : Math.max(0.06, 0.75 * blockSec));
+    needsFadeIn = true;
+  }
+  state.jitter?.noteScheduled(state.nextTime - ctx.currentTime);
+  if (needsFadeIn) {
+    const fadeSamples = Math.min(floats.length, Math.round(outRate * 0.004));
+    for (let i = 0; i < fadeSamples; i++) floats[i] *= i / fadeSamples;
+  }
+
+  const audioBuffer = ctx.createBuffer(1, floats.length, outRate);
+  audioBuffer.copyToChannel(floats, 0);
+  const src = ctx.createBufferSource();
+  src.buffer = audioBuffer;
+  // تصحيح انزلاق تدريجي (drift): playbackRate محدود ±0.5%
+  if (state.jitter && state.jitter.driftCorr !== 1) {
+    src.playbackRate.value = clamp(state.jitter.driftCorr, 0.995, 1.005);
+  }
+  src.connect(state.outGain);
+  if (state.activeSources) {
+    state.activeSources.add(src);
+    src.onended = () => state.activeSources?.delete(src);
+  }
+  src.start(state.nextTime);
+  if (rms > 0.012 && state.volume > 0.02) {
+    state.speakerBusyUntil = Math.max(state.speakerBusyUntil, state.nextTime + blockSec + 0.14);
+  }
+  state.nextTime += blockSec;
+  return false;
+}
+
+function flushUtterance(state, ui) {
+  const ctx = state.outCtx;
+  const parts = [];
+  if (state.utt?.preChunk) parts.push(state.utt.preChunk);
+  if (state.utt?.chunks?.length) parts.push(...state.utt.chunks);
+  resetUttState(state);
+  if (!ctx || !state.outGain || !parts.length) return;
+
+  const outRate = ctx.sampleRate;
+  const totalLen = parts.reduce((acc, c) => acc + c.length, 0);
+  if (!totalLen) return;
+  const merged = new Float32Array(totalLen);
+  let off = 0;
+  for (const c of parts) {
+    merged.set(c, off);
+    off += c.length;
+  }
+
+  // اقتطاع الصمت الزائد من البداية والنهاية مع هامش أمان 20ms
+  let firstIdx = -1;
+  let lastIdx = -1;
+  let peak = 0;
+  for (let i = 0; i < merged.length; i++) {
+    const a = Math.abs(merged[i]);
+    if (a > peak) peak = a;
+    if (a >= 0.0018) {
+      if (firstIdx === -1) firstIdx = i;
+      lastIdx = i;
+    }
+  }
+  if (firstIdx === -1 || peak < 0.004) return;
+  const pad = Math.round(outRate * 0.02);
+  const lo = Math.max(0, firstIdx - pad);
+  const hi = Math.min(merged.length, lastIdx + 1 + pad);
+  const trimmed = merged.slice(lo, hi);
+  if (trimmed.length < Math.round(outRate * 0.04)) return;
+
+  const fadeIn = Math.min(trimmed.length, Math.round(outRate * 0.005));
+  const fadeOut = Math.min(trimmed.length, Math.round(outRate * 0.012));
+  for (let i = 0; i < fadeIn; i++) trimmed[i] *= i / fadeIn;
+  for (let i = 0; i < fadeOut; i++) trimmed[trimmed.length - 1 - i] *= i / fadeOut;
+
+  const audioBuffer = ctx.createBuffer(1, trimmed.length, outRate);
+  audioBuffer.copyToChannel(trimmed, 0);
+  const src = ctx.createBufferSource();
+  src.buffer = audioBuffer;
+  src.connect(state.outGain);
+  if (!state.activeSources) state.activeSources = new Set();
+  state.activeSources.add(src);
+  state.isPlayingUtterance = true;
+  src.onended = () => {
+    state.activeSources?.delete(src);
+    if (!state.activeSources || state.activeSources.size === 0) {
+      state.isPlayingUtterance = false;
+    }
+  };
+  const startAt = Math.max(ctx.currentTime + 0.02, state.nextTime || 0);
+  src.start(startAt);
+  state.nextTime = startAt + audioBuffer.duration;
+  state.speakerBusyUntil = Math.max(state.speakerBusyUntil, state.nextTime + 0.14);
+}
+
 /* إعادة اتصال أسّية مع jitter (نمط قياسي: base 500ms → max 8s) */
 function beginReconnect(state, ui, why) {
   if (state.reconnect.timer) return;
@@ -1817,7 +2154,8 @@ function beginReconnect(state, ui, why) {
   // أغلق القديم وصفّر الجدولة، أبقِ الميكروفون يعمل
   if (state.ws) { try { state.ws.close(); } catch { /* ignore */ } state.ws = null; }
   state.pendingTs = [];
-  state.nextTime = 0;
+  stopActivePlayback(state);
+  resetUttState(state);
   state.pingSentAt = 0;
   state.reconnect.timer = setTimeout(() => {
     state.reconnect.timer = null;
@@ -1877,6 +2215,8 @@ function teardownSession(state, ui) {
   if (state.workletNode) { try { state.workletNode.disconnect(); } catch { /* ignore */ } state.workletNode = null; }
   if (state.stream) { for (const t of state.stream.getAudioTracks()) t.stop(); state.stream = null; }
   if (state.inCtx) { try { state.inCtx.close(); } catch { /* ignore */ } state.inCtx = null; }
+  stopActivePlayback(state);
+  resetUttState(state);
   if (state.outCtx) { try { state.outCtx.close(); } catch { /* ignore */ } state.outCtx = null; }
   state.outGain = null;
   state.monGain = null;
@@ -2315,6 +2655,11 @@ function renderSpeakerBadge(state, ui, liveMsg = null) {
     badge.textContent = S("العزل الصارم معطّل", "Strict isolation off");
     return;
   }
+  if (!state.settings.voiceprint_enabled) {
+    badge.className = "badge idle dot";
+    badge.textContent = S("البصمة الصوتية معطّلة", "Voiceprint disabled");
+    return;
+  }
   if (state.phase === "streaming" && liveMsg && liveMsg.guard_status) {
     const [txt, cls] = GUARD_LABELS[liveMsg.guard_status] || [S("نشط", "Active"), "info"];
     badge.className = `badge ${cls} dot`;
@@ -2340,88 +2685,408 @@ function int16ToBase64(int16) {
   return btoa(bin);
 }
 
-async function enrollSpeakerVoice(state, ui) {
+function syncVoiceprintsUI(state, ui, data, { applyActive = false } = {}) {
+  const items = Array.isArray(data?.items) ? data.items : [];
+  state.voiceprints = items;
+  const active = data?.active || items.find((x) => x.is_active) || null;
+  state.activeVoiceprintId = active ? active.id : null;
+
+  if (ui.vpSelect) {
+    clear(ui.vpSelect);
+    ui.vpSelect.append(el("option", { value: "" }, [
+      S("— لا توجد بصمة محددة (قفل تلقائي عند التفعيل) —", "— No saved voiceprint selected (auto-lock) —"),
+    ]));
+    for (const item of items) {
+      const f0Txt = item.f0_hz ? ` · ${Math.round(item.f0_hz)} Hz` : "";
+      ui.vpSelect.append(el("option", { value: String(item.id) }, [`${item.name}${f0Txt}`]));
+    }
+    ui.vpSelect.value = active ? String(active.id) : "";
+  }
+  if (ui.btnVpDelete) {
+    ui.btnVpDelete.disabled = !active;
+  }
+
+  if (applyActive) {
+    if (active && active.profile) {
+      state.settings.speaker_profile = active.profile;
+      saveSpeakerProfile(active.profile);
+      if (state.settings.voiceprint_enabled === false && loadLocal(SETTINGS_KEY, null)?.voiceprint_enabled === undefined) {
+        state.settings.voiceprint_enabled = true;
+        if (ui.voiceprintEnabled) ui.voiceprintEnabled.checked = true;
+      }
+    }
+    renderSpeakerBadge(state, ui);
+  }
+}
+
+async function refreshVoiceprints(state, ui, { applyActive = false } = {}) {
+  try {
+    const data = await get("/realtime/voiceprints");
+    syncVoiceprintsUI(state, ui, data, { applyActive });
+  } catch { /* transient */ }
+}
+
+function openEnrollModal(state, ui) {
   if (state.enrolling) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     toast(S("المتصفح لا يدعم التقاط الميكروفون.", "This browser does not support microphone capture."), "error");
     return;
   }
-  state.enrolling = true;
-  if (ui.btnEnroll) ui.btnEnroll.disabled = true;
-  renderSpeakerBadge(state, ui);
-  let stream = null;
-  let ctx = null;
-  let worklet = null;
-  let workletUrl = null;
-  try {
-    const micId = ui.micSelect ? ui.micSelect.value : "";
-    const audioConstraints = {
-      echoCancellation: Boolean(state.aec),
-      noiseSuppression: Boolean(state.aec),
-      autoGainControl: false,
-      channelCount: 1,
-    };
-    if (micId) audioConstraints.deviceId = { exact: micId };
-    stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
-    try { ctx = new AudioContext({ sampleRate: INPUT_RATE }); } catch { ctx = new AudioContext(); }
-    if (ctx.state === "suspended") await ctx.resume();
-    workletUrl = URL.createObjectURL(new Blob([WORKLET_CODE], { type: "application/javascript" }));
-    await ctx.audioWorklet.addModule(workletUrl);
-    worklet = new AudioWorkletNode(ctx, "ivs-block", {
-      processorOptions: { blockMs: 160 },
-      numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1,
-    });
-    const src = ctx.createMediaStreamSource(stream);
-    if (typeof ctx.createBiquadFilter === "function") {
-      const hpf = ctx.createBiquadFilter();
-      hpf.type = "highpass";
-      hpf.frequency.value = 100;
-      const lpf = ctx.createBiquadFilter();
-      lpf.type = "lowpass";
-      lpf.frequency.value = 7200;
-      src.connect(hpf);
-      hpf.connect(lpf);
-      lpf.connect(worklet);
-    } else {
-      src.connect(worklet);
-    }
-    const chunks = [];
-    const inRate = ctx.sampleRate;
-    await new Promise((resolve) => {
-      const timer = setTimeout(resolve, 3200);
-      worklet.port.onmessage = (ev) => {
-        if (!(ev.data instanceof Float32Array)) return;
-        let blk = ev.data;
-        if (inRate !== INPUT_RATE) blk = resampleLinear(blk, inRate, INPUT_RATE);
-        chunks.push(blk);
-        updateMeter(ui, "in", rmsOf(blk));
-        if (chunks.length >= 19) { clearTimeout(timer); resolve(); }
-      };
-    });
-    const total = chunks.reduce((a, b) => a + b.length, 0);
-    const merged = new Float32Array(total);
-    let off = 0;
-    for (const c of chunks) { merged.set(c, off); off += c.length; }
-    const int16 = floatToInt16(merged);
-    const res = await post("/realtime/enroll", { pcm_b64: int16ToBase64(int16) });
-    saveSpeakerProfile(res.profile);
-    state.settings.speaker_profile = res.profile;
-    pushSettings(state, ui);
-    logEvt(state, ui, `${S("سُجّلت بصمة الصوت", "Voiceprint enrolled")} (${res.f0_hz ? `${res.f0_hz} Hz` : S("جاهزة", "ready")})`, "ok");
-    toast(`${S("تم حفظ بصمة صوتك بنجاح", "Your voiceprint was saved")} (${res.f0_hz ? `${res.f0_hz} Hz` : S("جاهزة", "ready")}) — ${S("سيتم تجاهل أي صوت آخر", "any other voice will be ignored")}.`, "ok", 5000);
-  } catch (err) {
-    toast(`${S("تعذّر تسجيل بصمة الصوت", "Voice enrollment failed")}: ${err?.message || err?.name || S("خطأ غير معروف", "unknown error")}`, "error", 6000);
-    logEvt(state, ui, `${S("فشل تسجيل بصمة الصوت", "Voiceprint enrollment failed")}: ${err?.message || err?.name || ""}`, "error");
-  } finally {
-    state.enrolling = false;
-    if (ui.btnEnroll) ui.btnEnroll.disabled = false;
-    if (worklet) { try { worklet.disconnect(); } catch { /* ignore */ } }
-    if (stream) { for (const t of stream.getAudioTracks()) t.stop(); }
-    if (ctx) { try { await ctx.close(); } catch { /* ignore */ } }
-    if (workletUrl) URL.revokeObjectURL(workletUrl);
-    resetMeters(ui);
-    renderSpeakerBadge(state, ui);
+
+  let modalClosed = false;
+  let activeCleanup = null;
+  let step = 1; // 1 = record, 2 = confirm, 3 = saved
+  let candidateProfile = null;
+  let candidateF0 = 0;
+
+  const defaultName = S(`بصمة #${(state.voiceprints?.length || 0) + 1}`, `Voiceprint #${(state.voiceprints?.length || 0) + 1}`);
+  const nameInput = el("input", {
+    type: "text", class: "input", id: "vp-modal-name",
+    value: defaultName, placeholder: S("اسم البصمة (مثلاً: صوتي الأساسي)", "Voiceprint name (e.g. My voice)"),
+  });
+  const stepBadge = el("span", { class: "badge info dot" }, [
+    S("الخطوة 1 من 2 — تسجيل البصمة", "Step 1 of 2 — Record voiceprint"),
+  ]);
+  const timerEl = el("span", { class: "slider-val latin", style: "font-size:1.1rem;min-width:74px" }, ["3.0 s"]);
+  const hzEl = el("span", { class: "badge info latin" }, ["— Hz"]);
+  const dbEl = el("span", { class: "badge idle latin" }, ["-inf dB"]);
+  const barEl = el("span", { class: "bar", style: "width:0%" });
+  const canvas = el("canvas", {
+    class: "scope-canvas",
+    style: "width:100%;height:120px;display:block;border-radius:8px;background:rgba(15,23,42,0.45)",
+  });
+  const statusBox = el("div", { class: "notice info" }, [
+    icon("mic", 17),
+    el("span", {}, [
+      S("اضغط «بدء تسجيل البصمة» ثم تكلّم بصوتك الطبيعي قرب الميكروفون لمدة 3 ثوانٍ.", "Press “Start Recording” and speak naturally near the microphone for 3 seconds."),
+    ]),
+  ]);
+
+  const btnPrimary = el("button", { class: "btn primary", type: "button" }, [
+    icon("mic", 15), ` ${S("بدء تسجيل البصمة (3 ثوانٍ)", "Start Recording (3 s)")}`,
+  ]);
+  const btnSecondary = el("button", { class: "btn ghost hidden", type: "button" }, [
+    icon("refresh", 14), ` ${S("إعادة التسجيل من البداية", "Re-record from start")}`,
+  ]);
+  const btnCloseModal = el("button", { class: "btn ghost", type: "button" }, [S("إغلاق", "Close")]);
+
+  const body = el("div", { class: "stack" }, [
+    el("div", { class: "row between", style: "flex-wrap:wrap;gap:8px" }, [
+      stepBadge,
+      el("div", { class: "row tight" }, [hzEl, dbEl, timerEl]),
+    ]),
+    el("div", { class: "field" }, [
+      el("label", { for: "vp-modal-name" }, [S("اسم البصمة المحفوظة (لإعادة الاستخدام لاحقًا)", "Voiceprint label (for future reuse)")]),
+      nameInput,
+    ]),
+    el("div", { class: "stack tight" }, [
+      el("div", { class: "row between" }, [
+        el("span", { class: "small muted" }, [S("الترددات المباشرة (80 Hz – 4.5 kHz)", "Live frequency spectrum (80 Hz – 4.5 kHz)")]),
+        el("span", { class: "small muted" }, [S("العداد", "Countdown")]),
+      ]),
+      canvas,
+      el("div", { class: "progress thin" }, [barEl]),
+    ]),
+    statusBox,
+    el("div", { class: "modal-actions", style: "justify-content:flex-start;gap:8px;margin-top:4px" }, [
+      btnPrimary,
+      btnSecondary,
+      btnCloseModal,
+    ]),
+  ]);
+
+  const closeModal = openModal(body, {
+    title: S("تسجيل وتأكيد البصمة الصوتية", "Voiceprint Enrollment & Verification"),
+    wide: true,
+    onClose: () => {
+      modalClosed = true;
+      state.enrolling = false;
+      if (ui.btnEnroll) ui.btnEnroll.disabled = false;
+      if (activeCleanup) { activeCleanup(); activeCleanup = null; }
+      renderSpeakerBadge(state, ui);
+    },
+  });
+
+  btnCloseModal.addEventListener("click", () => closeModal());
+
+  function setStatus(kind, text) {
+    statusBox.className = `notice ${kind}`;
+    statusBox.replaceChildren(
+      icon(kind === "ok" ? "check" : (kind === "danger" || kind === "warn" ? "alert" : "info"), 17),
+      el("span", {}, [text]),
+    );
   }
+
+  function resetVisuals(seconds) {
+    timerEl.textContent = `${seconds.toFixed(1)} s`;
+    barEl.style.width = "0%";
+    hzEl.textContent = "— Hz";
+    dbEl.textContent = "-inf dB";
+    const c = canvas.getContext("2d");
+    if (c) c.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  async function runCapture(durationMs) {
+    let stream = null;
+    let ctx = null;
+    let worklet = null;
+    let workletUrl = null;
+    let analyser = null;
+    let rafId = null;
+    let done = false;
+
+    const cleanup = () => {
+      done = true;
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+      if (worklet) { try { worklet.disconnect(); } catch { /* ignore */ } worklet = null; }
+      if (stream) { for (const t of stream.getAudioTracks()) t.stop(); stream = null; }
+      if (ctx) { try { ctx.close(); } catch { /* ignore */ } ctx = null; }
+      if (workletUrl) { URL.revokeObjectURL(workletUrl); workletUrl = null; }
+    };
+    activeCleanup = cleanup;
+
+    try {
+      const micId = ui.micSelect ? ui.micSelect.value : "";
+      const audioConstraints = {
+        echoCancellation: Boolean(state.aec),
+        noiseSuppression: Boolean(state.aec),
+        autoGainControl: false,
+        channelCount: 1,
+      };
+      if (micId) audioConstraints.deviceId = { exact: micId };
+      stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      if (modalClosed) return null;
+
+      try { ctx = new AudioContext({ sampleRate: INPUT_RATE }); } catch { ctx = new AudioContext(); }
+      if (ctx.state === "suspended") await ctx.resume();
+      workletUrl = URL.createObjectURL(new Blob([WORKLET_CODE], { type: "application/javascript" }));
+      await ctx.audioWorklet.addModule(workletUrl);
+      if (modalClosed) return null;
+
+      worklet = new AudioWorkletNode(ctx, "ivs-block", {
+        processorOptions: { blockMs: 160 },
+        numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1,
+      });
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0.65;
+
+      const src = ctx.createMediaStreamSource(stream);
+      if (typeof ctx.createBiquadFilter === "function") {
+        const hpf = ctx.createBiquadFilter();
+        hpf.type = "highpass";
+        hpf.frequency.value = 80;
+        const lpf = ctx.createBiquadFilter();
+        lpf.type = "lowpass";
+        lpf.frequency.value = 7200;
+        src.connect(hpf);
+        hpf.connect(lpf);
+        lpf.connect(analyser);
+        lpf.connect(worklet);
+      } else {
+        src.connect(analyser);
+        src.connect(worklet);
+      }
+
+      const chunks = [];
+      const inRate = ctx.sampleRate;
+      const startedAt = performance.now();
+      const freqBins = new Uint8Array(analyser.frequencyBinCount);
+      const timeData = new Float32Array(analyser.fftSize);
+      const binHz = inRate / analyser.fftSize;
+
+      const drawFrame = () => {
+        if (done || modalClosed) return;
+        const elapsed = performance.now() - startedAt;
+        const remain = Math.max(0, (durationMs - elapsed) / 1000);
+        const pct = Math.min(100, (elapsed / durationMs) * 100);
+        timerEl.textContent = `${remain.toFixed(1)} s`;
+        barEl.style.width = `${pct.toFixed(1)}%`;
+
+        analyser.getByteFrequencyData(freqBins);
+        analyser.getFloatTimeDomainData(timeData);
+        const rms = rmsOf(timeData);
+        const db = 20 * Math.log10(rms + 1e-9);
+        dbEl.textContent = db <= -60 ? "-inf dB" : `${fmtNum(db, 1)} dB`;
+
+        const minBin = Math.max(1, Math.floor(80 / binHz));
+        const maxBin = Math.min(freqBins.length - 1, Math.ceil(4500 / binHz));
+        let peakBin = minBin;
+        let peakAmp = 0;
+        for (let b = minBin; b <= maxBin; b++) {
+          if (freqBins[b] > peakAmp) {
+            peakAmp = freqBins[b];
+            peakBin = b;
+          }
+        }
+        hzEl.textContent = peakAmp > 25 ? `${Math.round(peakBin * binHz)} Hz` : "— Hz";
+
+        const dpr = window.devicePixelRatio || 1;
+        const w = canvas.clientWidth || 480;
+        const h = canvas.clientHeight || 120;
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        const g = canvas.getContext("2d");
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, w, h);
+
+        const bars = 48;
+        const bw = w / bars;
+        const stepBins = Math.max(1, (maxBin - minBin) / bars);
+        for (let i = 0; i < bars; i++) {
+          const b0 = Math.floor(minBin + i * stepBins);
+          const b1 = Math.max(b0 + 1, Math.floor(minBin + (i + 1) * stepBins));
+          let mx = 0;
+          for (let b = b0; b < b1 && b <= maxBin; b++) if (freqBins[b] > mx) mx = freqBins[b];
+          const v = mx / 255;
+          const bh = Math.max(3, v * (h - 16));
+          const isPeakBar = peakBin >= b0 && peakBin < b1 && peakAmp > 25;
+          g.fillStyle = isPeakBar ? "#34d399" : "#60a5fa";
+          g.globalAlpha = isPeakBar ? 0.95 : 0.72;
+          g.fillRect(i * bw + 1.5, h - bh - 4, Math.max(2, bw - 3), bh);
+        }
+        g.globalAlpha = 1;
+
+        rafId = requestAnimationFrame(drawFrame);
+      };
+      rafId = requestAnimationFrame(drawFrame);
+
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, durationMs + 80);
+        worklet.port.onmessage = (ev) => {
+          if (done || modalClosed) { clearTimeout(timer); resolve(); return; }
+          if (!(ev.data instanceof Float32Array)) return;
+          let blk = ev.data;
+          if (inRate !== INPUT_RATE) blk = resampleLinear(blk, inRate, INPUT_RATE);
+          chunks.push(blk);
+        };
+      });
+
+      if (modalClosed) return null;
+      barEl.style.width = "100%";
+      timerEl.textContent = "0.0 s";
+      const total = chunks.reduce((a, b) => a + b.length, 0);
+      const merged = new Float32Array(total);
+      let off = 0;
+      for (const c of chunks) { merged.set(c, off); off += c.length; }
+      return floatToInt16(merged);
+    } finally {
+      cleanup();
+      activeCleanup = null;
+    }
+  }
+
+  function enterStep1() {
+    step = 1;
+    candidateProfile = null;
+    candidateF0 = 0;
+    stepBadge.className = "badge info dot";
+    stepBadge.textContent = S("الخطوة 1 من 2 — تسجيل البصمة", "Step 1 of 2 — Record voiceprint");
+    btnPrimary.classList.remove("hidden");
+    btnPrimary.disabled = false;
+    btnPrimary.replaceChildren(icon("mic", 15), document.createTextNode(` ${S("بدء تسجيل البصمة (3 ثوانٍ)", "Start Recording (3 s)")}`));
+    btnSecondary.classList.add("hidden");
+    resetVisuals(3.0);
+    setStatus("info", S("اضغط «بدء تسجيل البصمة» ثم تكلّم بصوتك الطبيعي قرب الميكروفون لمدة 3 ثوانٍ.", "Press “Start Recording” and speak naturally near the microphone for 3 seconds."));
+  }
+
+  function enterStep2() {
+    step = 2;
+    stepBadge.className = "badge warn dot";
+    stepBadge.textContent = S("الخطوة 2 من 2 — تأكيد البصمة", "Step 2 of 2 — Confirm voiceprint");
+    btnPrimary.classList.remove("hidden");
+    btnPrimary.disabled = false;
+    btnPrimary.replaceChildren(icon("check", 15), document.createTextNode(` ${S("بدء تأكيد البصمة (2.5 ثانية)", "Confirm Voiceprint (2.5 s)")}`));
+    btnSecondary.classList.remove("hidden");
+    resetVisuals(2.5);
+    const f0Note = candidateF0 ? ` (${Math.round(candidateF0)} Hz)` : "";
+    setStatus("info", S(`تم التقاط البصمة المبدئية${f0Note}. الآن اضغط «بدء تأكيد البصمة» وتكلّم مرة أخرى للتحقق قبل الحفظ.`, `Initial voiceprint captured${f0Note}. Press “Confirm Voiceprint” and speak again to verify before saving.`));
+  }
+
+  btnSecondary.addEventListener("click", () => {
+    if (activeCleanup) activeCleanup();
+    enterStep1();
+  });
+
+  btnPrimary.addEventListener("click", async () => {
+    if (state.enrolling) return;
+    state.enrolling = true;
+    if (ui.btnEnroll) ui.btnEnroll.disabled = true;
+    btnPrimary.disabled = true;
+    btnSecondary.disabled = true;
+    renderSpeakerBadge(state, ui);
+
+    try {
+      if (step === 1) {
+        setStatus("info", S("جارٍ تسجيل بصمتك الآن… تكلّم بصوت واضح قرب الميكروفون.", "Recording your voiceprint… speak clearly near the microphone."));
+        const int16 = await runCapture(3000);
+        if (!int16 || modalClosed) return;
+        setStatus("info", S("جارٍ تحليل البصمة الصوتية…", "Analyzing voiceprint…"));
+        const res = await post("/realtime/enroll", { pcm_b64: int16ToBase64(int16) });
+        if (modalClosed) return;
+        candidateProfile = res.profile;
+        candidateF0 = res.f0_hz || 0;
+        enterStep2();
+      } else if (step === 2 && candidateProfile) {
+        setStatus("info", S("جارٍ التقاط صوت التأكيد… تكلّم مرة أخرى الآن.", "Capturing confirmation speech… speak again now."));
+        const int16 = await runCapture(2500);
+        if (!int16 || modalClosed) return;
+        setStatus("info", S("جارٍ مطابقة البصمة…", "Matching voiceprint…"));
+        const verify = await post("/realtime/enroll/verify", {
+          pcm_b64: int16ToBase64(int16),
+          profile: candidateProfile,
+        });
+        if (modalClosed) return;
+        const pct = Math.round((verify.score || 0) * 100);
+        if (!verify.matched) {
+          setStatus("warn", `${verify.message || S("لم تتطابق البصمة الصوتية.", "Voiceprint did not match.")} (${S("نسبة التطابق", "Match")}: ${pct}%). ${S("اضغط «بدء تأكيد البصمة» للمحاولة مجددًا أو أعد التسجيل.", "Retry confirmation or re-record.")}`);
+          btnPrimary.disabled = false;
+          btnSecondary.disabled = false;
+          return;
+        }
+
+        const vpName = (nameInput.value || "").trim() || defaultName;
+        const savedRes = await post("/realtime/voiceprints", {
+          name: vpName,
+          profile: candidateProfile,
+          activate: true,
+        });
+        if (modalClosed) return;
+        const item = savedRes?.item;
+        state.activeVoiceprintId = item?.id ?? null;
+        state.settings.speaker_profile = item?.profile || candidateProfile;
+        saveSpeakerProfile(state.settings.speaker_profile);
+        state.settings.voiceprint_enabled = true;
+        if (ui.voiceprintEnabled) ui.voiceprintEnabled.checked = true;
+        persistSettings(state);
+        pushSettings(state, ui);
+        await refreshVoiceprints(state, ui);
+
+        step = 3;
+        stepBadge.className = "badge ok dot";
+        stepBadge.textContent = S("تم تأكيد وحفظ البصمة في قاعدة البيانات", "Voiceprint verified & saved");
+        btnPrimary.classList.add("hidden");
+        btnSecondary.classList.add("hidden");
+        setStatus("ok", `${S("تطابقت البصمة بنسبة", "Matched at")} ${pct}% ${S("وتم حفظها دائمًا في SQLite باسم", "and saved permanently in SQLite as")} «${item?.name || vpName}».`);
+        logEvt(state, ui, `${S("تأكيد وحفظ بصمة صوتية", "Verified & saved voiceprint")}: ${item?.name || vpName} (${pct}%)`, "ok");
+        toast(`${S("تم تأكيد وحفظ بصمتك في قاعدة البيانات", "Your voiceprint was verified and saved to SQLite")} (${pct}%).`, "ok", 5000);
+      }
+    } catch (err) {
+      if (!modalClosed) {
+        setStatus("danger", `${S("تعذّر إتمام العملية", "Operation failed")}: ${err?.message || err?.name || S("خطأ غير معروف", "unknown error")}`);
+        btnPrimary.disabled = false;
+        btnSecondary.disabled = false;
+      }
+    } finally {
+      state.enrolling = false;
+      if (ui.btnEnroll) ui.btnEnroll.disabled = false;
+      btnSecondary.disabled = false;
+      if (step !== 3) btnPrimary.disabled = false;
+      renderSpeakerBadge(state, ui);
+    }
+  });
 }
 
 /* ============================== أدوات صغيرة ============================== */

@@ -7,12 +7,17 @@ import json
 import logging
 import secrets
 
+from typing import Any
+
 import numpy as np
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 from rvc_platform.core.errors import RealtimeError
-from rvc_platform.engine.rvc.speaker_guard import build_speaker_profile
+from rvc_platform.engine.rvc.speaker_guard import (
+    build_speaker_profile,
+    verify_speaker_match,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -56,11 +61,37 @@ class EnrollRequest(BaseModel):
     pcm_b64: str
 
 
+class VerifyEnrollRequest(BaseModel):
+    pcm_b64: str
+    profile: dict[str, Any]
+
+
+class SaveVoiceprintRequest(BaseModel):
+    name: str = ""
+    profile: dict[str, Any]
+    activate: bool = True
+
+
+def _decode_pcm16(pcm_b64: str) -> np.ndarray:
+    raw = base64.b64decode(pcm_b64)
+    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def _vp_repo(request: Request):
+    svc = _svc(request)
+    repo = svc.get("voiceprints")
+    if repo is None:
+        from rvc_platform.infrastructure.persistence.voiceprint_repository import VoiceprintRepository
+
+        repo = VoiceprintRepository()
+        svc["voiceprints"] = repo
+    return repo
+
+
 @router.post("/enroll")
 def enroll_speaker(req: EnrollRequest):
     try:
-        raw = base64.b64decode(req.pcm_b64)
-        wav = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+        wav = _decode_pcm16(req.pcm_b64)
         profile = build_speaker_profile(wav)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -72,6 +103,63 @@ def enroll_speaker(req: EnrollRequest):
         "f0_hz": round(profile.f0_hz, 1),
         "ref_db": round(profile.ref_db, 1),
     }
+
+
+@router.post("/enroll/verify")
+def verify_enroll_speaker(req: VerifyEnrollRequest):
+    try:
+        wav = _decode_pcm16(req.pcm_b64)
+        result = verify_speaker_match(wav, req.profile)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"تعذّر التحقق من بصمة الصوت: {exc}") from exc
+    return {"ok": True, **result}
+
+
+@router.get("/voiceprints")
+def list_voiceprints(request: Request):
+    repo = _vp_repo(request)
+    items = repo.list_all()
+    active = next((item for item in items if item["is_active"]), None)
+    return {"items": items, "active": active}
+
+
+@router.post("/voiceprints")
+def save_voiceprint(request: Request, req: SaveVoiceprintRequest):
+    repo = _vp_repo(request)
+    try:
+        item = repo.save(req.name, req.profile, activate=req.activate)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"تعذّر حفظ البصمة الصوتية: {exc}") from exc
+    return {"ok": True, "item": item}
+
+
+@router.post("/voiceprints/deactivate")
+def deactivate_voiceprint(request: Request):
+    repo = _vp_repo(request)
+    repo.clear_active()
+    return {"ok": True}
+
+
+@router.post("/voiceprints/{voiceprint_id}/activate")
+def activate_voiceprint(request: Request, voiceprint_id: int):
+    repo = _vp_repo(request)
+    item = repo.activate(voiceprint_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="البصمة الصوتية غير موجودة")
+    return {"ok": True, "item": item}
+
+
+@router.delete("/voiceprints/{voiceprint_id}")
+def delete_voiceprint(request: Request, voiceprint_id: int):
+    repo = _vp_repo(request)
+    deleted = repo.delete(voiceprint_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="البصمة الصوتية غير موجودة")
+    return {"ok": True}
 
 
 @router.get("/stats")
@@ -148,6 +236,7 @@ async def realtime_ws(ws: WebSocket) -> None:
                         "blocks": session.blocks if session else 0,
                         "guard_status": session.engine.speaker_guard.last_reason if session else "silence",
                         "speaker_locked": (session.engine.speaker_guard.profile is not None) if session else False,
+                        "voiceprint_enabled": session.engine.voiceprint_enabled if session else False,
                     })
                 elif kind == "stats":
                     await ws.send_json({"type": "stats", **(session.stats() if session else {})})
