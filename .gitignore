@@ -45,3 +45,14 @@ configs/user.yaml
 # --- local lint caches ---
 .ruff_cache/
 colab_wire_env.py
+
+# --- Alqudimi docs (unignore project documentation) ---
+!.github/**
+docs/*
+!docs/GUIDE.md
+!docs/GUIDE_AR.md
+!docs/API.md
+!docs/FAQ.md
+!docs/ARCHITECTURE.md
+!docs/SETUP.md
+!docs/TROUBLESHOOTING.md
