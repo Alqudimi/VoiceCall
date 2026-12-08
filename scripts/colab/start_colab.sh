@@ -11,9 +11,7 @@ GITHUB_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
 HF_TOKEN="${HF_TOKEN:-${HUGGINGFACE_TOKEN:-${RVC_HF_TOKEN:-}}}"
 [[ -n "$GITHUB_TOKEN" ]] || fail 'يجب ضبط GITHUB_TOKEN (أو GH_TOKEN) في البيئة.'
 [[ -n "$HF_TOKEN" ]] || fail 'يجب ضبط HF_TOKEN (أو HUGGINGFACE_TOKEN) في البيئة.'
-export GITHUB_TOKEN HF_TOKEN RVC_HF_TOKEN="$HF_TOKEN"
-
-export GH_TOKEN="$GITHUB_TOKEN"
+export HF_TOKEN RVC_HF_TOKEN="$HF_TOKEN"
 if ! command -v uv >/dev/null 2>&1; then
   say 'تثبيت uv لتشغيل Hugging Face CLI...'
   curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -26,7 +24,10 @@ if ! command -v gh >/dev/null 2>&1; then
 fi
 command -v gh >/dev/null 2>&1 || fail 'تعذر تثبيت GitHub CLI (gh).'
 say 'تسجيل الدخول عبر GitHub CLI...'
-printf '%s\n' "$GITHUB_TOKEN" | gh auth login --hostname github.com --with-token
+github_token_for_login="$GITHUB_TOKEN"
+unset GITHUB_TOKEN GH_TOKEN
+printf '%s\n' "$github_token_for_login" | gh auth login --hostname github.com --with-token
+unset github_token_for_login
 gh auth status --hostname github.com
 
 export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
