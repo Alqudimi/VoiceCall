@@ -46,6 +46,9 @@ configs/user.yaml
 .ruff_cache/
 colab_wire_env.py
 
+# --- third-party checkouts (vcclient-forge cloned at runtime) ---
+third_party/
+
 # --- Alqudimi docs (unignore project documentation) ---
 !.github/**
 docs/*
