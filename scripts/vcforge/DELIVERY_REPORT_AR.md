@@ -68,3 +68,18 @@ rvc-platform vcforge verify              # فحص كل نقاط REST لخادم 
 - سكربت التحقق الشامل: `scripts/forge_api_verify.py`
 - اختبار WebSocket الصوتي: `scripts/forge_ws_audio_test.py`
 - تقرير التحقق JSON: `download/forge_api_verification.json`
+
+---
+
+## التحديث — لوحة تحكم Forge الكاملة + البث اللحظي الجديد (رفع GitHub)
+
+### المضاف في هذا التحديث
+1. **بروكسي WebSocket للبث**: `vcforge_ws.py` — جسر WS شفاف (`/api/vcforge/ws` صوت + `/api/vcforge/ws/status` تليمتري) — تم اختباره فعليًا مع خادم Forge وهمي: echo ثنائي 6400 بايت ✓، إطارات نصية ✓، تليمتري JSON ✓، رفض 4503 عند توقف الخادم ✓.
+2. **صفحة `/vcforge` (لوحة تحكم كاملة)**: 8 تبويبات — الحالة/الخادم/النماذج/الإعدادات (ETag)/الجلسة الحية/الأجهزة/السجلات/فحص API — تحكم كامل بإعدادات وضبط وتخصيص وحدة Forge.
+3. **صفحة `/forgestream` (بث لحظي جديد عبر Forge مباشرة)**: ميكروفون → WS بروكسي → Forge → صوت محوّل، مع A/B وتسجيل ومعاملات حية وتليمتري — **مستقلة تمامًا عن `/realtime` القديم (بلا أي مساس)**.
+4. **اختبارات**: 22 اختبارًا (12 تكامل + 10 وحدة) كلها ناجحة.
+5. **دليل**: `VCFORGE.md` جديد + رابط في README.md.
+
+### الرفع
+- المستودع: `github.com/Alqudimi/VoiceCall` → فرع `main`
+- الكوميت: `8192e85` — المؤلف: `Abdulaziz mohammed Alqudimi <abodx1234freey@gmail.com>` (تم التحقق عبر GitHub API)
