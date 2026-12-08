@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# VoiceCall / Iraqi Voice Studio — Colab launcher
+# Usage: export GITHUB_TOKEN=... HF_TOKEN=...; bash scripts/colab/start_colab.sh
+set -Eeuo pipefail
+umask 077
+
+say() { printf '\n[VoiceCall/Colab] %s\n' "$*"; }
+fail() { printf '[VoiceCall/Colab][خطأ] %s\n' "$*" >&2; exit 1; }
+
+GITHUB_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+HF_TOKEN="${HF_TOKEN:-${HUGGINGFACE_TOKEN:-${RVC_HF_TOKEN:-}}}"
+[[ -n "$GITHUB_TOKEN" ]] || fail 'يجب ضبط GITHUB_TOKEN (أو GH_TOKEN) في البيئة.'
+[[ -n "$HF_TOKEN" ]] || fail 'يجب ضبط HF_TOKEN (أو HUGGINGFACE_TOKEN) في البيئة.'
+export GITHUB_TOKEN HF_TOKEN RVC_HF_TOKEN="$HF_TOKEN"
+
+# Validate tokens without printing them or persisting them in credential stores.
+python3 - <<'PY'
+import json, os, sys, urllib.error, urllib.request
+checks = [
+    ("GitHub", "https://api.github.com/user", "token " + os.environ["GITHUB_TOKEN"]),
+    ("Hugging Face", "https://huggingface.co/api/whoami-v2", "Bearer " + os.environ["HF_TOKEN"]),
+]
+for label, url, authorization in checks:
+    request = urllib.request.Request(url, headers={"Authorization": authorization, "User-Agent": "VoiceCall-launcher/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            data = json.load(response)
+        identity = data.get("login") or data.get("name") or data.get("fullname") or "authenticated"
+        print(f"[auth] {label}: authenticated ({identity})")
+    except urllib.error.HTTPError as exc:
+        print(f"[auth] {label}: rejected (HTTP {exc.code}); check token validity/permissions", file=sys.stderr)
+        sys.exit(1)
+    except Exception as exc:
+        print(f"[auth] {label}: validation failed ({exc})", file=sys.stderr)
+        sys.exit(1)
+request = urllib.request.Request(
+    "https://huggingface.co/api/models/eng7mi/Iraqi-v4",
+    headers={"Authorization": "Bearer " + os.environ["HF_TOKEN"], "User-Agent": "VoiceCall-launcher/1.0"},
+)
+try:
+    with urllib.request.urlopen(request, timeout=20) as response:
+        files = {item.get("rfilename", "") for item in json.load(response).get("siblings", [])}
+    missing = {"best/model.pth", "best/index.index"} - files
+    if missing:
+        print("[auth] Hugging Face repo is accessible, but expected file(s) are missing: " + ", ".join(sorted(missing)), file=sys.stderr)
+        sys.exit(1)
+    print("[auth] Hugging Face model repo: accessible; both configured files are present")
+except urllib.error.HTTPError as exc:
+    print(f"[auth] Hugging Face model repo inaccessible (HTTP {exc.code}); verify repo access and read permissions", file=sys.stderr)
+    sys.exit(1)
+except Exception as exc:
+    print(f"[auth] Hugging Face model repo check failed ({exc})", file=sys.stderr)
+    sys.exit(1)
+PY
+
+export RVC_HF_REPO="eng7mi/Iraqi-v4"
+export RVC_HF_MODEL_FILE="best/model.pth"
+export RVC_HF_INDEX_FILE="best/index.index"
+export RVC_HF_LOCAL_NAME="iraqi_voice"
+export RVC_HF_AUTO_DOWNLOAD="true"
+export RVC_HF_AUTO_LOAD="true"
+export RVC_AUTH_ENABLED="false"
+export RVC_DEVICE="auto"
+export RVC_F0_METHOD="rmvpe"
+export RVC_AUDIO_FORCE_CPU="0"
+export RVC_BLOCK_MS="160"
+export RVC_TRAIN_SR="48k"
+export RVC_PERSISTENT_WORKERS="1"
+export RVC_PREFETCH_FACTOR="4"
+export RVC_TORCH_COMPILE="0"
+export RVC_SPK_SIM="1"
+export RVC_F0_EVAL="1"
+export RVC_TUNNEL_ENABLED="false"
+export RVC_LOG_LEVEL="INFO"
+export MOUNT_DRIVE="1"
+export DRIVE_DIR="RVC_Iraqi"
+export COLAB_LOCAL_WORKSPACE="1"
+export EXPERIMENT="iraqi_voice"
+export HF_REPO="eng7mi/Iraqi-v4"
+export IRAQI_VOICE_REPO="https://github.com/Alqudimi/VoiceCall.git"
+
+if [[ ! -d /content/drive/MyDrive ]]; then
+  say 'للاحتفاظ بالملفات، نفّذ في خلية Python قبل هذا السكربت: from google.colab import drive; drive.mount("/content/drive")'
+  say 'سيواصل مثبت المشروع العمل، لكن دون Google Drive إذا لم يكن مركّباً.'
+fi
+
+say 'تشغيل مُثبّت Colab الأصلي من مستودع VoiceCall...'
+if [[ -f pyproject.toml && -d src/rvc_platform ]]; then
+  PROJECT_DIR="$(pwd)"
+  [[ -f scripts/colab/install_colab.sh ]] || fail 'ملف تثبيت Colab الأصلي غير موجود في النسخة المحلية.'
+  (cd "$PROJECT_DIR" && bash scripts/colab/install_colab.sh)
+elif [[ -f /content/iraqi-voice-platform/pyproject.toml && -d /content/iraqi-voice-platform/src/rvc_platform ]]; then
+  PROJECT_DIR="/content/iraqi-voice-platform"
+  (cd "$PROJECT_DIR" && bash scripts/colab/install_colab.sh)
+elif [[ -e /content/iraqi-voice-platform ]]; then
+  fail '/content/iraqi-voice-platform موجود لكنه ليس نسخة VoiceCall؛ انقله يدوياً لتجنب استبداله.'
+else
+  cd /content
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 \
+    https://raw.githubusercontent.com/Alqudimi/VoiceCall/main/scripts/colab/install_colab.sh | bash
+  PROJECT_DIR="/content/iraqi-voice-platform"
+fi
+
+PROJECT_DIR="${RVC_PLATFORM_ROOT:-$PROJECT_DIR}"
+[[ -d "$PROJECT_DIR" ]] || fail "لم يُعثر على مجلد المشروع: $PROJECT_DIR"
+cd "$PROJECT_DIR"
+if [[ -f .colab_env ]]; then
+  # shellcheck disable=SC1091
+  source ./.colab_env
+fi
+export PATH="$HOME/.local/bin:$PATH"
+
+# Install Cloudflare quick-tunnel client locally (no system package changes).
+if ! command -v cloudflared >/dev/null 2>&1 || ! cloudflared --version >/dev/null 2>&1; then
+  say 'تنزيل cloudflared الرسمي...'
+  mkdir -p "$HOME/.local/bin"
+  arch="$(uname -m)"
+  case "$arch" in x86_64|amd64) asset=cloudflared-linux-amd64 ;; aarch64|arm64) asset=cloudflared-linux-arm64 ;; *) fail "معمارية cloudflared غير مدعومة: $arch" ;; esac
+  if ! read -r asset_url expected_sha < <(python3 - "$asset" <<'PY'
+import json, sys, urllib.request
+req = urllib.request.Request("https://api.github.com/repos/cloudflare/cloudflared/releases/latest", headers={"User-Agent": "VoiceCall-launcher/1.0"})
+with urllib.request.urlopen(req, timeout=20) as response:
+    release = json.load(response)
+item = next((a for a in release.get("assets", []) if a.get("name") == sys.argv[1]), None)
+digest = (item or {}).get("digest", "")
+if not item or not digest.startswith("sha256:"):
+    raise SystemExit("Official SHA256 digest unavailable for the selected cloudflared asset")
+print(item["browser_download_url"], digest.removeprefix("sha256:"))
+PY
+  ); then fail 'تعذر الحصول على رابط وبصمة SHA256 الرسمية لـ cloudflared.'; fi
+  tmp="$(mktemp "$HOME/.local/bin/.cloudflared.XXXXXX")"
+  trap 'rm -f "${tmp:-}"' EXIT
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 \
+    "$asset_url" -o "$tmp"
+  python3 - "$tmp" "$expected_sha" <<'PY'
+import hashlib, pathlib, sys
+actual = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest()
+if actual != sys.argv[2]:
+    raise SystemExit(f"cloudflared SHA256 mismatch: expected {sys.argv[2]}, got {actual}")
+print("[integrity] cloudflared SHA256 verified")
+PY
+  chmod 0755 "$tmp"
+  "$tmp" --version >/dev/null 2>&1 || fail 'تعذر التحقق من تشغيل cloudflared بعد التنزيل.'
+  mv -f "$tmp" "$HOME/.local/bin/cloudflared"
+  trap - EXIT
+fi
+say "cloudflared جاهز: $(cloudflared --version 2>&1 | head -n 1)"
+
+# Generate a fresh per-session UI/API key and show it once, in a copy-friendly box.
+RVC_AUTH_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export RVC_AUTH_TOKEN RVC_AUTH_ENABLED=true
+printf '\n+======================================================================+\n'
+printf '|      مفتاح دخول واجهة RVC — انسخه والصقه في إعدادات الواجهة        |\n'
+printf '+======================================================================+\n'
+printf '%s\n' "$RVC_AUTH_TOKEN"
+printf '+======================================================================+\n'
+printf '| لا تشارك هذا المفتاح؛ صلاحية المفتاح مرتبطة بهذه الجلسة فقط.         |\n'
+printf '+======================================================================+\n\n'
+
+say 'تشغيل RVC Web Studio والنفق العام؛ ستظهر مخرجات الخادم والرابط الحي أدناه.'
+say 'أوقف الخلية (Interrupt) لإنهاء الخادم والنفق.'
+printf '%s\n' '================================================================='
+cd "$PROJECT_DIR"
+exec uv run rvc-platform web --host 0.0.0.0 --tunnel
