@@ -13,26 +13,32 @@ HF_TOKEN="${HF_TOKEN:-${HUGGINGFACE_TOKEN:-${RVC_HF_TOKEN:-}}}"
 [[ -n "$HF_TOKEN" ]] || fail 'يجب ضبط HF_TOKEN (أو HUGGINGFACE_TOKEN) في البيئة.'
 export GITHUB_TOKEN HF_TOKEN RVC_HF_TOKEN="$HF_TOKEN"
 
-# Validate tokens without printing them or persisting them in credential stores.
+export GH_TOKEN="$GITHUB_TOKEN"
+if ! command -v uv >/dev/null 2>&1; then
+  say 'تثبيت uv لتشغيل Hugging Face CLI...'
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  export PATH="$HOME/.local/bin:$PATH"
+fi
+if ! command -v gh >/dev/null 2>&1; then
+  command -v apt-get >/dev/null 2>&1 || fail 'gh غير مثبت ولا يتوفر apt-get لتثبيت GitHub CLI.'
+  apt-get update -qq
+  apt-get install -y -qq gh
+fi
+command -v gh >/dev/null 2>&1 || fail 'تعذر تثبيت GitHub CLI (gh).'
+say 'تسجيل الدخول عبر GitHub CLI...'
+printf '%s\n' "$GITHUB_TOKEN" | gh auth login --hostname github.com --with-token
+gh auth status --hostname github.com
+
+export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
+mkdir -p "$HF_HOME"
+chmod 0700 "$HF_HOME"
+say 'تسجيل الدخول عبر Hugging Face CLI...'
+uvx --from 'huggingface-hub==0.36.2' hf auth login --token "$HF_TOKEN"
+uvx --from 'huggingface-hub==0.36.2' hf auth whoami
+
+# Verify access to the configured model repository and files.
 python3 - <<'PY'
 import json, os, sys, urllib.error, urllib.request
-checks = [
-    ("GitHub", "https://api.github.com/user", "token " + os.environ["GITHUB_TOKEN"]),
-    ("Hugging Face", "https://huggingface.co/api/whoami-v2", "Bearer " + os.environ["HF_TOKEN"]),
-]
-for label, url, authorization in checks:
-    request = urllib.request.Request(url, headers={"Authorization": authorization, "User-Agent": "VoiceCall-launcher/1.0"})
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            data = json.load(response)
-        identity = data.get("login") or data.get("name") or data.get("fullname") or "authenticated"
-        print(f"[auth] {label}: authenticated ({identity})")
-    except urllib.error.HTTPError as exc:
-        print(f"[auth] {label}: rejected (HTTP {exc.code}); check token validity/permissions", file=sys.stderr)
-        sys.exit(1)
-    except Exception as exc:
-        print(f"[auth] {label}: validation failed ({exc})", file=sys.stderr)
-        sys.exit(1)
 request = urllib.request.Request(
     "https://huggingface.co/api/models/eng7mi/Iraqi-v4",
     headers={"Authorization": "Bearer " + os.environ["HF_TOKEN"], "User-Agent": "VoiceCall-launcher/1.0"},
