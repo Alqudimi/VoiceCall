@@ -14,7 +14,18 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from rvc_platform import __version__
-from rvc_platform.api.routes import conversion, huggingface, models, optimizer, realtime, system, training, tunnel
+from rvc_platform.api.routes import (
+    conversion,
+    huggingface,
+    models,
+    optimizer,
+    realtime,
+    system,
+    training,
+    tunnel,
+    vcforge,
+    vcforge_ws,
+)
 from rvc_platform.application.conversion_service import ConversionService
 from rvc_platform.application.hf_model_service import HuggingFaceModelService
 from rvc_platform.application.hf_unit import HFUnit
@@ -24,6 +35,7 @@ from rvc_platform.application.realtime_service import RealtimeService
 from rvc_platform.application.system_service import SystemService
 from rvc_platform.application.tunnel_service import TunnelService
 from rvc_platform.application.training_service import TrainingService
+from rvc_platform.application.vcforge_service import VCForgeService
 from rvc_platform.engine.rvc.inference import RVCInferenceEngine
 from rvc_platform.optimizer.service import OptimizerService
 from rvc_platform.infrastructure.audio.pipeline import AudioProcessingEngine
@@ -135,6 +147,10 @@ def create_app() -> FastAPI:
     # HuggingFace unit (v2.1): inventory + cards + push/pull + environment
     # adapters for the whole project — shares the local model repository.
     hf_unit = HFUnit(repository=repository)
+    # VCClient Forge unit (v2.2): installs the w-okada fork realtime server,
+    # wires a user-space PipeWire for it, imports the HF voice model into
+    # its ONNX catalog and manages its lifecycle — all env-var driven.
+    vcforge_service = VCForgeService()
     conversion_service = ConversionService(
         inference_engine, audio_engine, config.conversion,
         engine_cfg=config.engine,               # f0_method default knob
@@ -208,6 +224,7 @@ def create_app() -> FastAPI:
         "models": model_service,
         "huggingface": hf_model_service,
         "hf_unit": hf_unit,
+        "vcforge": vcforge_service,
         "conversion": conversion_service,
         "training": training_service,
         "optimizer": optimizer_service,
@@ -246,6 +263,8 @@ def create_app() -> FastAPI:
     app.include_router(optimizer.router)
     app.include_router(realtime.router)
     app.include_router(tunnel.router)
+    app.include_router(vcforge.router)
+    app.include_router(vcforge_ws.router)
 
     # ---- static web UI (multi-page dashboard) ----
     web_dir = Path(__file__).resolve().parent.parent / "web"
@@ -258,6 +277,7 @@ def create_app() -> FastAPI:
             "dashboard", "analytics", "monitor", "models", "evaluate",
             "convert", "batch", "history", "realtime", "optimizer",
             "sessions", "training", "hf", "settings", "guide",
+            "vcforge", "forgestream",
         })
 
         @app.get("/", include_in_schema=False)
@@ -292,6 +312,14 @@ def create_app() -> FastAPI:
             hf_model_service.ensure_default()
         except Exception:
             logger.exception("HuggingFace default-model bootstrap failed")
+        # VCClient Forge unit: purely passive at boot (status only) — the
+        # full setup (clone/uv sync/PipeWire/model import/server) is an
+        # explicit user action via /api/vcforge/setup or the CLI, never an
+        # automatic heavyweight download on every dashboard start.
+        try:
+            vcforge_service.ensure_ready()
+        except Exception:
+            logger.exception("VCForge status probe failed at boot")
         # preload default f0 model + HuBERT + FAISS once into persistent realtime memory
         try:
             preferred = hf_model_service.cfg.local_name if hf_model_service.model_present() else None

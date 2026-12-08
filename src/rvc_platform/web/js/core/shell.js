@@ -33,6 +33,8 @@ export const PAGES = [
   { id: "batch", ar: "التحويل الدفعي", en: "Batch Convert", ico: "list", group: 1 },
   { id: "history", ar: "سجل التحويلات", en: "History", ico: "history", group: 1 },
   { id: "realtime", ar: "البث اللحظي", en: "Realtime", ico: "bolt", group: 1 },
+  { id: "forgestream", ar: "بث Forge اللحظي", en: "Forge Stream", ico: "flame", group: 1 },
+  { id: "vcforge", ar: "وحدة VCClient Forge", en: "VCClient Forge Unit", ico: "puzzle", group: 3 },
   { id: "optimizer", ar: "التحسين الذكي", en: "AI Optimizer", ico: "brain", group: 2 },
   { id: "sessions", ar: "الجلسات والذاكرة", en: "Sessions & Memory", ico: "db", group: 2 },
   { id: "training", ar: "التدريب", en: "Training", ico: "grad", group: 3 },

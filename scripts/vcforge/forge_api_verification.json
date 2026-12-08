@@ -1,0 +1,49 @@
+{
+  "final": [
+    {
+      "name": "session stopped",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "audio/reload → 200",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "compute/reload → 200",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "auto-select → 200",
+      "ok": true,
+      "detail": "{\"compute_device_id\":0,\"device\":{\"id\":0,\"canonical_id\":\"cpu\",\"provider\":\"cpu\",\"d"
+    },
+    {
+      "name": "PUT icon",
+      "ok": false,
+      "detail": "{\"code\":\"internal_error\",\"message\":\"Internal server error.\",\"details\":{\"error\":\"[Errno 28] No space left on device: '/tm"
+    },
+    {
+      "name": "openapi paths",
+      "ok": 13,
+      "detail": "13"
+    },
+    {
+      "name": "PUT session → 202",
+      "ok": true,
+      "detail": "{\"status\":\"starting\",\"snapshot\":{\"model_id\":\"7tN6Gatdro4I\",\"pitch_shift\":0,\"inde"
+    },
+    {
+      "name": "session → running",
+      "ok": true,
+      "detail": "running"
+    },
+    {
+      "name": "DELETE → stopped",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

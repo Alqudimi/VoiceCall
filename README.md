@@ -30,6 +30,7 @@
 | [UPGRADE_REPORT_AR.md](UPGRADE_REPORT_AR.md) | تقرير الترقية البحثية: EMA / MRSTFT / MSD / المقياس المركب / تعزيز لحظي / إحماء+جيبي / مرشّح كلام (مراجع + أدلة) |
 | [OPTIMIZER_PHASE2_REAL_BENCHMARK_AR.md](OPTIMIZER_PHASE2_REAL_BENCHMARK_AR.md) | تقرير القياس الحقيقي الكامل للمحسّن على صوت أصلي + نموذج مدرّب فعليًا (كل المكونات حقيقية) |
 | [REALTIME.md](REALTIME.md) | البث اللحظي عبر WebSocket وقياس زمن الاستجابة |
+| [VCFORGE.md](VCFORGE.md) | وحدة VCClient Forge: تثبيت + لوحة تحكم + بث لحظي عبر Forge |
 | [API.md](API.md) | توثيق كامل لواجهة REST/WebSocket |
 | [HF_UNIT_AR.md](HF_UNIT_AR.md) | **وحدة HuggingFace**: إعداد كل أصول المشروع ورفعها ومزامنتها إلى Colab/Kaggle/Ubuntu/Windows/macOS |
 | [CONFIGURATION.md](CONFIGURATION.md) | كل مفاتيح الإعداد ومتغيرات البيئة |

@@ -1,0 +1,705 @@
+"""VCClient Forge integration service — وحدة تكامل VCClient Forge.
+
+هذه الوحدة هي «الطرف الثالث» لتحويل الصوت اللحظي داخل المنصة: تثبّت
+خادم VCClient Forge (w-okada fork، معمارية pure-ONNX) تحت
+``third_party/vcclient-forge``، تُجهّز له بيئة PipeWire صوتية محلية
+(بدون صلاحيات root عند غياب مثبت النظام)، ثم تنزّل نموذج الصوت الافتراضي
+من HuggingFace عبر نفس متغيرات البيئة التي يستخدمها المشروع
+(``RVC_HF_REPO`` / ``RVC_HF_TOKEN`` / ``RVC_HF_MODEL_FILE`` /
+``RVC_HF_INDEX_FILE`` / ``RVC_HF_LOCAL_NAME``…) وتستورده إلى كتالوج
+نماذج Forge عبر ``POST /api/models`` (بتحويل .pth→ONNX تلقائيًا)، ثم
+تضبطه كنموذج افتراضي في إعدادات Forge ويُطلق الخادم على منفذه (18888).
+
+كل الأسرار (توكن HF) تُحقن عبر متغيرات البيئة فقط — لا تُخزَّن أبدًا في
+أي ملف ولا تُعاد في أي استجابة API (قيمة منطقية ``token_configured`` فقط).
+
+حالة الخدمة (state machine): idle → cloning → syncing → pipewire →
+model → importing → starting → running (أو error عند أي خطوة). كل الخطوات
+الطويلة تعمل في خيط خلفي مع تقدم دقيق بالبايت يظهر عبر status API.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shlex
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+import httpx
+
+from rvc_platform.infrastructure.config.loader import get_config
+from rvc_platform.infrastructure.config.schema import HuggingFaceConfig
+from rvc_platform.infrastructure.paths import get_paths
+
+logger = logging.getLogger(__name__)
+
+FORGE_REPO_URL = "https://github.com/Maki-Daisuke/vcclient-forge.git"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 18888
+_UV_SYNC_TIMEOUT_S = 900  # big torch/onnxruntime wheels on slow links
+_SERVER_START_TIMEOUT_S = 120
+
+
+class VCForgeError(Exception):
+    """خطأ متحكم به من وحدة VCClient Forge (يُعاد كـ 4xx للواجهة)."""
+
+
+# ---------------------------------------------------------------- env helpers
+def forge_host() -> str:
+    return os.environ.get("VC_FORGE_HOST", DEFAULT_HOST)
+
+
+def forge_port() -> int:
+    try:
+        return int(os.environ.get("VC_FORGE_PORT", str(DEFAULT_PORT)))
+    except ValueError:
+        return DEFAULT_PORT
+
+
+def forge_base_url() -> str:
+    return f"http://{forge_host()}:{forge_port()}"
+
+
+def runtime_dir() -> Path:
+    """XDG runtime dir used by the user-space PipeWire daemon."""
+    override = os.environ.get("VC_FORGE_RUNTIME_DIR")
+    if override:
+        return Path(override)
+    return Path(f"/tmp/xdgh-{os.getuid()}") if hasattr(os, "getuid") else Path("/tmp/xdgh-0")
+
+
+# ====================================================================== #
+# PipeWire user-space helpers (no root required)
+# ====================================================================== #
+
+def pw_root() -> Path:
+    """User-space PipeWire installation root (extracted .deb packages)."""
+    return get_paths().root / "third_party" / "pipewire-root"
+
+
+def pw_env() -> dict[str, str]:
+    """Environment that exposes the user-space PipeWire to child processes."""
+    root = pw_root()
+    return {
+        "LD_LIBRARY_PATH": str(root / "usr/lib/x86_64-linux-gnu"),
+        "SPA_PLUGIN_DIR": str(root / "usr/lib/x86_64-linux-gnu/spa-0.2"),
+        "PIPEWIRE_MODULE_DIR": str(root / "usr/lib/x86_64-linux-gnu/pipewire-0.3"),
+        "PIPEWIRE_CONFIG_DIR": str(root / "usr/share/pipewire"),
+        "XDG_RUNTIME_DIR": str(runtime_dir()),
+    }
+
+
+def _pw_packages() -> list[str]:
+    """Debian trixie package set for a headless user-space PipeWire."""
+    return [
+        "pipewire",
+        "pipewire-bin",
+        "libpipewire-0.3-0t64",
+        "libpipewire-0.3-modules",
+        "libpipewire-0.3-common",
+        "libspa-0.2-modules",
+    ]
+
+
+def pipewire_status() -> dict[str, Any]:
+    """Probe the local user-space PipeWire daemon without leaking secrets."""
+    root = pw_root()
+    installed = (root / "usr/bin/pipewire").is_file()
+    socket = runtime_dir() / "pipewire-0"
+    return {
+        "installed": installed,
+        "version": _pw_version(root) if installed else None,
+        "runtime_dir": str(runtime_dir()),
+        "socket": str(socket),
+        "daemon_running": installed and socket.is_socket(),
+    }
+
+
+def _pw_version(root: Path) -> str | None:
+    try:
+        out = subprocess.run(
+            [str(root / "usr/bin/pipewire"), "--version"],
+            capture_output=True, text=True, timeout=15,
+            env={**os.environ, "LD_LIBRARY_PATH": str(root / "usr/lib/x86_64-linux-gnu")},
+        )
+        first = (out.stdout or out.stderr or "").strip().splitlines()
+        if not first:
+            return None
+        # "pipewire" (binary name line) / "Compiled with libpipewire 1.4.2"
+        for line in first[:3]:
+            if "libpipewire" in line:
+                parts = line.split()
+                return parts[-1] if parts else None
+        return None
+    except Exception:
+        return None
+
+
+def _run(cmd: list[str], env: dict[str, str] | None = None, cwd: str | None = None,
+          timeout: float = 600.0) -> str:
+    """Run a subprocess, raising VCForgeError with an stderr tail on failure."""
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                               env=env or os.environ.copy(), cwd=cwd, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise VCForgeError(f"`{' '.join(cmd[:3])}…` timed out after {timeout:.0f}s") from exc
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-6:]
+        raise VCForgeError(
+            f"`{' '.join(cmd[:3])}…` failed ({proc.returncode}): {' | '.join(tail)}")
+    return proc.stdout
+
+
+def install_pipewire(progress: Callable[[float, str], None] | None = None) -> dict[str, Any]:
+    """Install a user-space PipeWire (no root) and start a headless daemon.
+
+    A system-wide daemon whose socket is already reachable is used as-is.
+    Returns the status dict (same shape as ``pipewire_status()``).
+    """
+    def _p(frac: float, msg: str) -> None:
+        if progress is not None:
+            progress(frac, msg)
+
+    socket = runtime_dir() / "pipewire-0"
+    if socket.is_socket():
+        _p(1.0, "system PipeWire socket already reachable")
+        return pipewire_status()
+
+    root = pw_root()
+    root.mkdir(parents=True, exist_ok=True)
+    scratch = root.parent / "pipewire-debs"
+    scratch.mkdir(parents=True, exist_ok=True)
+    _p(0.05, "downloading pipewire packages (user-space, no root)")
+    _run(["apt-get", "download", *_pw_packages()], cwd=str(scratch), timeout=300)
+    _p(0.5, "extracting packages")
+    for deb in scratch.glob("*.deb"):
+        _run(["dpkg-deb", "-x", str(deb), str(root)], timeout=120)
+    shutil.rmtree(scratch, ignore_errors=True)
+    _p(0.7, "starting headless PipeWire daemon")
+    status = start_pipewire_daemon()
+    _p(1.0, "PipeWire ready")
+    return status
+
+
+def start_pipewire_daemon() -> dict[str, Any]:
+    """Start the user-space PipeWire daemon headless (shipped minimal.conf)."""
+    root = pw_root()
+    binary = root / "usr/bin/pipewire"
+    if not binary.is_file():
+        raise VCForgeError("PipeWire is not installed under third_party/pipewire-root")
+    runtime = runtime_dir()
+    runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
+    socket = runtime / "pipewire-0"
+    if socket.is_socket():
+        return pipewire_status()  # already up (survived previous start)
+    proc = subprocess.Popen(
+        [str(binary), "--config=minimal.conf"],
+        env={**os.environ, **pw_env()},
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if socket.is_socket():
+            logger.info("user-space PipeWire daemon pid=%s socket=%s", proc.pid, socket)
+            return pipewire_status()
+        if proc.poll() is not None:
+            raise VCForgeError(f"PipeWire daemon exited early (code {proc.returncode})")
+        time.sleep(0.05)
+    proc.kill()
+    raise VCForgeError("PipeWire daemon did not create its socket within 15s")
+
+
+# ====================================================================== #
+# Forge catalog helpers (local FS level)
+# ====================================================================== #
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _catalog_find_model(model_dir: Path, name: str) -> dict[str, Any] | None:
+    """Find a model by display name in the Forge NanoID catalog."""
+    order = (_read_json(model_dir / "catalog.json") or {}).get("order") or []
+    if not isinstance(order, list):
+        return None
+    for mid in order:
+        for params_path in model_dir.glob(f"* - {mid}/params.json"):
+            data = _read_json(params_path)
+            if isinstance(data, dict) and data.get("name") == name:
+                return data
+    return None
+
+
+def _settings_json_path(forge_root: Path) -> Path:
+    return forge_root / "settings" / "vc_conf.json"
+
+
+# ====================================================================== #
+# Service
+# ====================================================================== #
+
+class VCForgeService:
+    """Lifecycle manager for a local VCClient Forge backend deployment."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._server_proc: subprocess.Popen | None = None
+        self._server_pid_file = get_paths().temp / "vcforge.pid"
+        # ---- progress state (read by the status API from other threads) ----
+        self.state: str = "idle"      # idle|cloning|syncing|pipewire|model|importing|starting|running|error|stopped
+        self.error: str | None = None
+        self.step: str = ""
+        self.started_at: float | None = None
+        self.finished_at: float | None = None
+        self.progress: float = 0.0     # 0..1 for the active step
+        self.log_tail: list[str] = []
+
+    # ------------------------------------------------------------------ config
+    @property
+    def cfg(self) -> HuggingFaceConfig:
+        return get_config().huggingface
+
+    @property
+    def root(self) -> Path:
+        """Directory of the vcclient-forge checkout (third_party/vcclient-forge)."""
+        return get_paths().root / "third_party" / "vcclient-forge"
+
+    @property
+    def model_dir(self) -> Path:
+        return self.root / "model_dir"
+
+    def token_configured(self) -> bool:
+        return bool(self.cfg.token_from_env())
+
+    # ------------------------------------------------------------------ env
+    def forge_env(self) -> dict[str, str]:
+        """Environment for the Forge process: HF token + PipeWire runtime.
+
+        The token is injected through environment variables only — it never
+        touches any file on disk and never appears in API responses.
+        """
+        env = os.environ.copy()
+        token = self.cfg.token_from_env()
+        if token:
+            env.setdefault("HF_TOKEN", token)
+            env.setdefault("RVC_HF_TOKEN", token)
+        env.update(pw_env())  # PipeWire user-space runtime for audio stack
+        env["VC_FORGE_PORT"] = str(forge_port())
+        return env
+
+    # ------------------------------------------------------------------ status
+    def status(self) -> dict[str, Any]:
+        try:
+            server_running = self._server_running()
+        except Exception:
+            server_running = False
+        return {
+            "state": self.state,
+            "step": self.step,
+            "error": self.error,
+            "progress": self.progress,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "forge": {
+                "root": str(self.root),
+                "installed": self.installed(),
+                "version": self.forge_version(),
+                "server_running": server_running,
+                "host": forge_host(),
+                "port": forge_port(),
+                "base_url": forge_base_url(),
+                "python": self._python_version(),
+            },
+            "pipewire": pipewire_status(),
+            "model": {
+                "repo_id": self.cfg.repo_id,
+                "model_file": self.cfg.model_file,
+                "index_file": self.cfg.index_file,
+                "local_name": self.cfg.local_name,
+                "token_configured": self.token_configured(),
+                "imported": self.model_imported(),
+                "engine_default": self.model_is_default(),
+            },
+        }
+
+    def installed(self) -> bool:
+        return (self.root / "backend" / "main.py").is_file()
+
+    def forge_version(self) -> str | None:
+        data = _read_json(self.root / "package.json")
+        return data.get("version") if isinstance(data, dict) else None
+
+    def _python_version(self) -> str | None:
+        """Python inside the forge uv venv (pyvenv.cfg)."""
+        cfg_file = self.root / "backend" / ".venv" / "pyvenv.cfg"
+        data = _read_json(cfg_file) if cfg_file.suffix == ".json" else None
+        if not cfg_file.is_file():
+            return None
+        try:
+            for line in cfg_file.read_text(encoding="utf-8").splitlines():
+                if line.startswith("version ="):
+                    return line.split("=", 1)[1].strip()
+        except Exception:
+            return None
+        return None
+
+    def model_imported(self) -> bool:
+        """True when the HF voice model is present in the Forge catalog."""
+        return _catalog_find_model(self.model_dir, self.cfg.local_name) is not None
+
+    def model_is_default(self) -> bool:
+        data = _read_json(_settings_json_path(self.root))
+        return isinstance(data, dict) and data.get("model_id") is not None and \
+            _catalog_find_model(self.model_dir, self.cfg.local_name) is not None \
+            and data.get("model_id") in (self._catalog_ids())
+
+    def _catalog_ids(self) -> list[str]:
+        order = (_read_json(self.model_dir / "catalog.json") or {}).get("order") or []
+        return order if isinstance(order, list) else []
+
+    # ------------------------------------------------------------------ server
+    def _server_running(self) -> bool:
+        try:
+            with httpx.Client(timeout=2.5) as client:
+                resp = client.get(f"{forge_base_url()}/api/session")
+                return resp.status_code == 200
+        except Exception:
+            return False
+
+    def server_pid(self) -> int | None:
+        try:
+            return int(self._server_pid_file.read_text().strip())
+        except (OSError, ValueError):
+            return None
+
+    def _alive(self, pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+            return True
+        except (ProcessLookupError, PermissionError):
+            return False
+
+    # ------------------------------------------------------------------ tasks
+    def start(self) -> dict[str, Any]:
+        """Full pipeline in a background thread: clone → sync → pipewire →
+        model download → import → start server. Idempotent per step."""
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return {"started": False, "message": "forge task already running"}
+            self.state = "cloning"
+            self.error = None
+            self.step = "clone repository"
+            self.progress = 0.0
+            self.started_at = time.time()
+            self.finished_at = None
+            self.log_tail = []
+            self._thread = threading.Thread(
+                target=self._pipeline_worker, name="vcforge-pipeline", daemon=True)
+            self._thread.start()
+        return {"started": True,
+                "message": "running in background; poll /api/vcforge/status"}
+
+    def stop(self) -> dict[str, Any]:
+        """Stop the Forge server process (PipeWire daemon is left running)."""
+        pid = self.server_pid()
+        stopped = False
+        if pid is not None and self._alive(pid):
+            try:
+                os.killpg(os.getpgid(pid), 15)
+            except (ProcessLookupError, PermissionError):
+                pass
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and self._alive(pid):
+                time.sleep(0.2)
+            stopped = not self._alive(pid)
+        self._server_pid_file.unlink(missing_ok=True)
+        if self.state == "running":
+            self.state = "stopped"
+        return {"stopped": stopped or pid is None, "pid": pid}
+
+    def _pipeline_worker(self) -> None:
+        try:
+            self._log("starting VCClient Forge integration pipeline")
+            self._install_or_update()
+            self._sync_backend()
+            self._setup_pipewire()
+            self._download_model()
+            self._start_server()
+            self._import_model()
+            self.state = "running"
+            self.step = ""
+            self.progress = 1.0
+            self.finished_at = time.time()
+            self._log("VCClient Forge is READY at " + forge_base_url())
+        except Exception as exc:  # noqa: BLE001 — surfaced via status API
+            self.state = "error"
+            self.error = str(exc)
+            self.finished_at = time.time()
+            self._log(f"pipeline failed: {exc}")
+            logger.exception("VCForge pipeline failed")
+
+    # -- clone / update -------------------------------------------------------
+    def _install_or_update(self) -> None:
+        self.step = "clone repository"
+        self.state = "cloning"
+        self.progress = 0.02
+        root = self.root
+        root.parent.mkdir(parents=True, exist_ok=True)
+        if (root / ".git").is_dir():
+            self._log("updating existing forge checkout (git pull)")
+            _run(["git", "-C", str(root), "pull", "--ff-only"],
+                 env=self.forge_env(), timeout=300)
+        elif root.exists() and any(root.iterdir()):
+            # leftover non-git directory — refuse to clobber silently
+            raise VCForgeError(
+                f"{root} exists and is not a git checkout; remove it and retry")
+        else:
+            self._log("cloning vcclient-forge (shallow)")
+            shutil.rmtree(root, ignore_errors=True)
+            _run(["git", "clone", "--depth", "1", FORGE_REPO_URL, str(root)],
+                 env=self.forge_env(), timeout=900)
+        self.progress = 0.08
+
+    # -- uv sync --------------------------------------------------------------
+    def _sync_backend(self) -> None:
+        """uv sync of the forge backend on its pinned Python (>=3.14)."""
+        self.state = "syncing"
+        self.step = "uv sync backend (Python 3.14 + onnxruntime)"
+        self.progress = 0.10
+        self._log("uv sync --project backend --extra standard")
+        cmd = ["uv", "sync", "--project", str(self.root / "backend"),
+               "--extra", "standard", "--no-dev"]
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              env=self.forge_env(), timeout=_UV_SYNC_TIMEOUT_S)
+        if proc.returncode != 0:
+            tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-8:]
+            raise VCForgeError(
+                "uv sync failed: " + " | ".join(tail))
+        self.progress = 0.45
+        self._log("backend environment synced")
+
+    # -- pipewire --------------------------------------------------------------
+    def _setup_pipewire(self) -> None:
+        self.state = "pipewire"
+        self.step = "PipeWire audio server (user-space)"
+        self.progress = 0.46
+
+        def _prog(frac: float, msg: str) -> None:
+            self.progress = 0.46 + 0.09 * frac
+            self._log(f"pipewire: {msg}")
+
+        status = install_pipewire(progress=_prog)
+        if not status.get("daemon_running"):
+            raise VCForgeError("PipeWire daemon is not running after setup")
+        self.progress = 0.55
+
+    # -- model download --------------------------------------------------------
+    def _download_model(self) -> None:
+        """Download the HF voice model via env-config (reuses local copy)."""
+        self.state = "model"
+        self.step = f"download {self.cfg.repo_id} via RVC_HF_* env"
+        self.progress = 0.56
+        cfg = self.cfg
+        if not self.token_configured():
+            self._log("RVC_HF_TOKEN/HF_TOKEN not set — cannot download private model")
+            raise VCForgeError(
+                "RVC_HF_TOKEN غير مضبوط — أضف التوكن في .env أو كمتغير بيئة ثم أعد المحاولة")
+        paths = get_paths()
+        pth = paths.models / f"{cfg.local_name}.pth"
+        index = paths.models / f"{cfg.local_name}.index"
+        # reuse the platform's already-downloaded copy (hf_model_service)
+        if not (pth.is_file() and pth.stat().st_size > 0):
+            self._download_hf_file(cfg.model_file, pth, 0.56, 0.72)
+        else:
+            self._log(f"reusing existing {pth.name} from the platform model store")
+        if not (index.is_file() and index.stat().st_size > 0):
+            self._download_hf_file(cfg.index_file, index, 0.72, 0.80)
+        else:
+            self._log(f"reusing existing {index.name} from the platform model store")
+        self.progress = 0.80
+
+    def _download_hf_file(self, remote: str, dest: Path,
+                          p_from: float, p_to: float) -> None:
+        cfg = self.cfg
+        url = cfg.resolve_url(remote)
+        headers = {"Authorization": f"Bearer {cfg.token_from_env()}"}
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        offset = tmp.stat().st_size if tmp.exists() else 0
+        req_headers = dict(headers)
+        if offset:
+            req_headers["Range"] = f"bytes={offset}-"
+        with httpx.Client(follow_redirects=True, timeout=120.0,
+                          headers=req_headers) as client:
+            with client.stream("GET", url) as resp:
+                if resp.status_code == 416 and offset:
+                    pass  # file already complete server-side
+                elif resp.status_code not in (200, 206):
+                    raise VCForgeError(
+                        f"download failed ({resp.status_code}) for {url}")
+                else:
+                    total = int(resp.headers.get("content-length", 0)) + (
+                        0 if resp.status_code == 200 else offset)
+                    done = offset
+                    mode = "ab" if (offset and resp.status_code == 206) else "wb"
+                    with open(tmp, mode) as fh:
+                        for chunk in resp.iter_bytes(1024 * 1024):
+                            fh.write(chunk)
+                            done += len(chunk)
+                            if total:
+                                self.progress = p_from + (p_to - p_from) * (done / total)
+        tmp.replace(dest)
+        self._log(f"downloaded {dest.name} ({dest.stat().st_size / 1e6:.1f} MB)")
+
+    # -- server ----------------------------------------------------------------
+    def _start_server(self) -> None:
+        self.state = "starting"
+        self.step = "start Forge server (port " + str(forge_port()) + ")"
+        self.progress = 0.82
+        if self._server_running():
+            self._log("Forge server already running — reusing")
+            return
+        # stale pid file? clean it
+        pid = self.server_pid()
+        if pid is not None and not self._alive(pid):
+            self._server_pid_file.unlink(missing_ok=True)
+        log_file = get_paths().logs / "vcforge.log"
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        log = open(log_file, "ab")
+        cmd = ["uv", "run", "--project", str(self.root / "backend"),
+               "python", str(self.root / "backend" / "main.py"),
+               "--host", forge_host(), "--port", str(forge_port())]
+        self._log("launching: " + " ".join(shlex.quote(c) for c in cmd))
+        proc = subprocess.Popen(
+            cmd, env=self.forge_env(), stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True, cwd=str(self.root),
+        )
+        self._server_proc = proc
+        self._server_pid_file.parent.mkdir(parents=True, exist_ok=True)
+        self._server_pid_file.write_text(str(proc.pid))
+        deadline = time.monotonic() + _SERVER_START_TIMEOUT_S
+        last_progress = 0.83
+        while time.monotonic() < deadline:
+            if self._server_running():
+                self.progress = 0.92
+                self._log("Forge server is UP at " + forge_base_url())
+                return
+            if proc.poll() is not None:
+                raise VCForgeError(
+                    f"Forge server exited early (code {proc.returncode}) — see logs/vcforge.log")
+            last_progress = min(0.91, last_progress + 0.0005)
+            self.progress = last_progress
+            time.sleep(0.5)
+        raise VCForgeError("Forge server did not become ready within "
+                            f"{_SERVER_START_TIMEOUT_S}s — see logs/vcforge.log")
+
+    # -- model import ----------------------------------------------------------
+    def _import_model(self) -> None:
+        """Import the .pth + .index into Forge via its REST API."""
+        self.state = "importing"
+        self.step = "import model into Forge catalog (.pth → ONNX)"
+        self.progress = 0.93
+        cfg = self.cfg
+        paths = get_paths()
+        pth = paths.models / f"{cfg.local_name}.pth"
+        index = paths.models / f"{cfg.local_name}.index"
+        if not pth.is_file() or pth.stat().st_size == 0:
+            raise VCForgeError(f"model file missing: {pth}")
+        if not self._server_running():
+            raise VCForgeError("Forge server is not running — cannot import the model")
+
+        with httpx.Client(timeout=900.0) as client:
+            models = client.get(f"{forge_base_url()}/api/models").json()
+            existing = next((m for m in models
+                            if m.get("name") == cfg.local_name), None)
+            if existing is not None:
+                self._log(f"model '{cfg.local_name}' already in Forge catalog "
+                          f"(id={existing.get('id')}) — setting default only")
+                model_id = existing.get("id")
+            else:
+                self._log("POST /api/models (multipart; Forge converts .pth → ONNX)")
+                with open(pth, "rb") as mf, open(index, "rb") as inf:
+                    resp = client.post(
+                        f"{forge_base_url()}/api/models",
+                        files={
+                            "model_file": (pth.name, mf, "application/octet-stream"),
+                            "index_file": (index.name, inf, "application/octet-stream"),
+                        },
+                        data={"name": cfg.local_name},
+                    )
+                if resp.status_code != 201:
+                    raise VCForgeError(
+                        f"model import failed ({resp.status_code}): {resp.text[:400]}")
+                model_id = resp.json().get("id")
+                self._log(f"imported as model_id={model_id} (ONNX)")
+            # make it the persisted default model (If-Match optimistic lock)
+            resp = client.get(f"{forge_base_url()}/api/settings")
+            etag = resp.headers.get("etag")
+            settings = resp.json()
+            settings["model_id"] = model_id
+            headers = {"If-Match": etag} if etag else {}
+            resp2 = client.put(f"{forge_base_url()}/api/settings",
+                               json=settings, headers=headers)
+            if resp2.status_code not in (200, 409):
+                raise VCForgeError(f"settings update failed ({resp2.status_code})")
+            self._log(f"model_id={model_id} set as default in settings/vc_conf.json")
+
+    # ------------------------------------------------------------------ misc
+    def _log(self, msg: str) -> None:
+        logger.info("[vcforge] %s", msg)
+        self.log_tail.append(time.strftime("%H:%M:%S ") + msg)
+        del self.log_tail[:-40]
+
+    # ------------------------------------------------------------------ verify
+    def verify_api(self) -> dict[str, Any]:
+        """Probe every documented Forge REST endpoint and report health."""
+        results: dict[str, Any] = {"base_url": forge_base_url(), "endpoints": {}}
+        if not self._server_running():
+            return {"ok": False, "error": "Forge server is not running"}
+        checks = [
+            ("GET /api/session", "GET", "/api/session", None),
+            ("GET /api/models", "GET", "/api/models", None),
+            ("GET /api/settings", "GET", "/api/settings", None),
+            ("GET /api/devices/audio", "GET", "/api/devices/audio", None),
+            ("GET /api/devices/compute", "GET", "/api/devices/compute", None),
+            ("GET /api/logs", "GET", "/api/logs", None),
+            ("GET /docs", "GET", "/docs", None),
+            ("GET /openapi.json", "GET", "/openapi.json", None),
+        ]
+        ok_count = 0
+        with httpx.Client(timeout=20.0) as client:
+            for label, method, path, _ in checks:
+                try:
+                    resp = client.request(method, forge_base_url() + path)
+                    ok = resp.status_code < 400
+                    ok_count += ok
+                    results["endpoints"][label] = {
+                        "status": resp.status_code, "ok": ok,
+                    }
+                except Exception as exc:
+                    results["endpoints"][label] = {"status": 0, "ok": False,
+                                                   "error": str(exc)[:200]}
+        results["ok"] = ok_count == len(checks)
+        results["checked"] = len(checks)
+        results["passed"] = ok_count
+        return results
+
+    # ------------------------------------------------------------------ startup
+    def ensure_ready(self) -> None:
+        """Startup hook: no-op unless the forge tree exists (explicit opt-in)."""
+        if self.installed() and not self._server_running():
+            if self.model_imported() and pipewire_status()["daemon_running"]:
+                self._log("forge installed but server down — start via API/CLI")
+
+
+def build_vcforge_service() -> VCForgeService:
+    return VCForgeService()

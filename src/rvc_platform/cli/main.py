@@ -1182,6 +1182,90 @@ def realtime_benchmark(
     }))
 
 
+# ====================================================================== #
+# VCClient Forge — تثبيت خادم التحويل اللحظي + PipeWire + استيراد النموذج
+# ====================================================================== #
+vcforge_app = typer.Typer(help="VCClient Forge realtime server integration")
+app.add_typer(vcforge_app, name="vcforge")
+
+
+def _vcforge_service():
+    from rvc_platform.application.vcforge_service import VCForgeService
+
+    return VCForgeService()
+
+
+@vcforge_app.command("status")
+def vcforge_status():
+    """Forge + PipeWire + model status (offline snapshot, no server needed)."""
+    console.print_json(json.dumps(_vcforge_service().status(), ensure_ascii=False))
+
+
+@vcforge_app.command("setup")
+def vcforge_setup(
+    wait: bool = typer.Option(True, "--wait/--no-wait",
+                              help="block until the pipeline finishes"),
+):
+    """Full pipeline: clone → uv sync → PipeWire → model → import → server."""
+    svc = _vcforge_service()
+    resp = svc.start()
+    console.print(f"[cyan]{resp['message']}[/cyan]")
+    if not wait:
+        return
+    # poll until the background thread finishes (progress → console)
+    import time as _t
+
+    last = (-1, "")
+    while True:
+        state, step, prog = svc.state, svc.step, svc.progress
+        if (prog, step) != last:
+            console.print(f"  [{state}] {step} {prog * 100:.0f}%")
+            last = (prog, step)
+        if state in ("running", "error", "stopped") and svc.finished_at:
+            break
+        _t.sleep(1.0)
+    if svc.state == "error":
+        console.print(f"[red]FAILED: {svc.error}[/red]")
+        raise SystemExit(1)
+    console.print(f"[green]Forge READY → {svc.status()['forge']['base_url']}[/green]")
+
+
+@vcforge_app.command("pipewire")
+def vcforge_pipewire():
+    """Install (user-space, no root) + start the headless PipeWire daemon."""
+    from rvc_platform.application.vcforge_service import install_pipewire
+
+    def _p(frac: float, msg: str) -> None:
+        console.print(f"  [dim]{frac * 100:>3.0f}%[/dim] {msg}")
+
+    status = install_pipewire(progress=_p)
+    console.print_json(json.dumps(status, ensure_ascii=False))
+
+
+@vcforge_app.command("stop")
+def vcforge_stop():
+    """Stop the Forge server process (PipeWire stays)."""
+    console.print_json(json.dumps(_vcforge_service().stop(), ensure_ascii=False))
+
+
+@vcforge_app.command("start")
+def vcforge_start():
+    """Start the Forge server only (install must exist)."""
+    svc = _vcforge_service()
+    if not svc.installed():
+        console.print("[red]Forge غير مثبت — نفّذ rvc-platform vcforge setup أولاً[/red]")
+        raise SystemExit(2)
+    console.print_json(json.dumps(svc.start(), ensure_ascii=False))
+
+
+@vcforge_app.command("verify")
+def vcforge_verify(port: Optional[int] = None):
+    """Probe every Forge REST endpoint for a live health report."""
+    if port:
+        os.environ["VC_FORGE_PORT"] = str(port)
+    console.print_json(json.dumps(_vcforge_service().verify_api(), ensure_ascii=False))
+
+
 @app.command("status")
 def status(port: Optional[int] = None):
     """Overall platform status (via running web API or offline snapshot)."""
