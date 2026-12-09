@@ -72,17 +72,19 @@ wheels = [
 
 [[package]]
 name = "av"
-version = "15.1.0"
+version = "19.0.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e9/c3/83e6e73d1592bc54436eae0bc61704ae0cff0c3cfbde7b58af9ed67ebb49/av-15.1.0.tar.gz", hash = "sha256:39cda2dc810e11c1938f8cb5759c41d6b630550236b3365790e67a313660ec85", size = 3774192, upload-time = "2025-08-30T04:41:56.076Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/23/01/76b6bf563fe907597cf58f10d10168e93fe588b6db9f2658db87e87efa7e/av-19.0.2.tar.gz", hash = "sha256:bebbc52598886480f4d861c575dc2b020785d6c04e1308680ddcc545e1b94c66", size = 4277157, upload-time = "2026-10-21T03:45:30.799Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/58/de78b276d20db6ffcd4371283df771721a833ba525a3d57e753d00a9fe79/av-15.1.0-cp312-cp312-macosx_13_0_arm64.whl", hash = "sha256:40c5df37f4c354ab8190c6fd68dab7881d112f527906f64ca73da4c252a58cee", size = 21760991, upload-time = "2025-08-30T04:40:00.801Z" },
-    { url = "https://files.pythonhosted.org/packages/56/cc/45f85775304ae60b66976360d82ba5b152ad3fd91f9267d5020a51e9a828/av-15.1.0-cp312-cp312-macosx_13_0_x86_64.whl", hash = "sha256:af455ce65ada3d361f80c90c810d9bced4db5655ab9aa513024d6c71c5c476d5", size = 26953097, upload-time = "2025-08-30T04:40:03.998Z" },
-    { url = "https://files.pythonhosted.org/packages/f3/f8/2d781e5e71d02fc829487e775ccb1185e72f95340d05f2e84eb57a11e093/av-15.1.0-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:86226d2474c80c3393fa07a9c366106029ae500716098b72b3ec3f67205524c3", size = 38319710, upload-time = "2025-08-30T04:40:07.701Z" },
-    { url = "https://files.pythonhosted.org/packages/ac/13/37737ef2193e83862ccacff23580c39de251da456a1bf0459e762cca273c/av-15.1.0-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:11326f197e7001c4ca53a83b2dbc67fd39ddff8cdf62ce6be3b22d9f3f9338bd", size = 39915519, upload-time = "2025-08-30T04:40:11.066Z" },
-    { url = "https://files.pythonhosted.org/packages/26/e9/e8032c7b8f2a4129a03f63f896544f8b7cf068e2db2950326fa2400d5c47/av-15.1.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:a631ea879cc553080ee62874f4284765c42ba08ee0279851a98a85e2ceb3cc8d", size = 40286166, upload-time = "2025-08-30T04:40:14.561Z" },
-    { url = "https://files.pythonhosted.org/packages/e2/23/612c0fd809444d04b8387a2dfd942ccc77829507bd78a387ff65a9d98c24/av-15.1.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:8f383949b010c3e731c245f80351d19dc0c08f345e194fc46becb1cb279be3ff", size = 41150592, upload-time = "2025-08-30T04:40:17.951Z" },
-    { url = "https://files.pythonhosted.org/packages/15/74/6f8e38a3b0aea5f28e72813672ff45b64615f2c69e6a4a558718c95edb9f/av-15.1.0-cp312-cp312-win_amd64.whl", hash = "sha256:d5921aa45f4c1f8c1a8d8185eb347e02aa4c3071278a2e2dd56368d54433d643", size = 31336093, upload-time = "2025-08-30T04:40:21.393Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/2f/f51f37820741134516e841053d5ecebf6350fbd451adcbff9ead96aa1244/av-19.0.2-cp312-abi3-macosx_11_0_x86_64.whl", hash = "sha256:f5f7bcf987567cd3f9b01f1c375c59bf59d8a5b98c9c5c154aeda7a11e0c5dce", size = 22627374, upload-time = "2026-10-21T03:44:28.296Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/42/067d0bcd2c07103f18cc23b510a8289dd80330e984c49d51ce0bafcee017/av-19.0.2-cp312-abi3-macosx_14_0_arm64.whl", hash = "sha256:b0dff6dfcc6ff9944fbbff15bc4ee2d90a2c1695d493bdea96e86f48823e9feb", size = 18556422, upload-time = "2026-10-21T03:44:31.267Z" },
+    { url = "https://files.pythonhosted.org/packages/de/0c/448f89f76cf5e4da35dd6294a1e8155b75daa8839f2f2fa353775855d152/av-19.0.2-cp312-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:04c8e412642c652cb2b1997a9cb2114546ee7d894600c631f4be8ceb26a0d0d2", size = 32683287, upload-time = "2026-10-21T03:44:34.588Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/7f/9f1237feb894afa472ef834aa1fbfe4d6398f28dc7e86a1b418650204c36/av-19.0.2-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:9c1da7aad0fa6c13b4a5c1e7985be0d13f8526a96284573acaf3d55ead6d3fe8", size = 34990159, upload-time = "2026-10-21T03:44:37.637Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/b5/1bde0e54e525d88ad8f5becae657f8142543fd3be9d10b72141f041ca868/av-19.0.2-cp312-abi3-manylinux_2_31_armv7l.whl", hash = "sha256:9d4f9f78c0ce1f20deb72626fdb3c723757f61a8cd6fbb7dd44d9401884a91fd", size = 44422922, upload-time = "2026-10-21T03:44:41.847Z" },
+    { url = "https://files.pythonhosted.org/packages/08/21/65997929fa4dd7c20f64e742aa87205a8d65485718a2ab51633756078e83/av-19.0.2-cp312-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:dfe7af5aa8243afd5d4778f85ad1a7c948e37fad272869da1f8f93f8d57fa7ad", size = 33754699, upload-time = "2026-10-21T03:44:45.772Z" },
+    { url = "https://files.pythonhosted.org/packages/30/44/4de8c0ff5a5e25ceb0841efc0a4a7530a22d61800bc0cc19a1d03aa04358/av-19.0.2-cp312-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:44d3faae747cf04a33f39db8ae983ff3d93adc864ee663bc186b25b686803c3e", size = 36014845, upload-time = "2026-10-21T03:44:49.64Z" },
+    { url = "https://files.pythonhosted.org/packages/32/5a/743a83666ded197df8b9957e2800bef9a39d52b23be2ca211bbd14b5fb22/av-19.0.2-cp312-abi3-win_amd64.whl", hash = "sha256:3ce5a1d7b916d13c16ac58f1756f0fee4af2d53f02bc1403e18550b50d375a22", size = 28150949, upload-time = "2026-10-21T03:44:53.434Z" },
+    { url = "https://files.pythonhosted.org/packages/42/fe/e79d786628d9c0428f72214dbe4b90ee0c625e04d552a604d5235ff35515/av-19.0.2-cp312-abi3-win_arm64.whl", hash = "sha256:79a277b077e3768a0ea9f881ca0b3bc96d4135a8d3a7a579938adb58718d0dfd", size = 20708023, upload-time = "2026-10-21T03:44:56.435Z" },
 ]
 
 [[package]]
@@ -733,6 +735,24 @@ wheels = [
 ]
 
 [[package]]
+name = "ngrok"
+version = "1.8.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/24/fe/3fa55baaab3999b179320c5f2ecc67582facbf4258511fb3cc357c63b1ca/ngrok-1.8.0-cp310-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl", hash = "sha256:127cf64d1e6c78ea774f505d14af1a7ca0db419459c71b19398853012ff7b106", size = 6946366, upload-time = "2026-11-17T13:15:55.026Z" },
+    { url = "https://files.pythonhosted.org/packages/95/c4/14daadea37150b9e3144277f5f81e7f86b2936d700632c017ffbea80360e/ngrok-1.8.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:7b2a84b66eb6accc700986b776e8207e8c257d46b1c5f349fb7a443c0cf13ab5", size = 3609588, upload-time = "2026-11-17T13:16:40.675Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/dd/88059bb87ebff32ee59781b29e7bcd960db498b538b0e2da63bd544fe367/ngrok-1.8.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:9b67236ea5fa132d0ba6be3a27fa40b1d0dcb7651c73f1610b291b0cfbafeb78", size = 3354311, upload-time = "2026-11-17T13:16:12.434Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/6e/59f7b26cc27419e2108c43aabfb8d9e1986f63ffadc66ca467e64b198b4f/ngrok-1.8.0-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:a89b26650969bfa5989f234bfdfa8f87872f176c4f7a0b14640a9bdc062a2def", size = 5415528, upload-time = "2026-11-17T13:20:16.073Z" },
+    { url = "https://files.pythonhosted.org/packages/e3/08/4055f0b6ad9cfa9a6b714d6306a31ba86a97016b3d4126f07d8f9d4b9a35/ngrok-1.8.0-cp310-abi3-manylinux_2_17_armv7l.manylinux2014_armv7l.whl", hash = "sha256:d2732ac029c4a4a3508a44a4bcd7928121cfdb73bddd02fab3e606c10d055f13", size = 4359513, upload-time = "2026-11-17T13:19:38.353Z" },
+    { url = "https://files.pythonhosted.org/packages/00/e9/e6e0477f9500a73d67ba23a6f6ce5eba9b7eb369090d88289662c484f623/ngrok-1.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:9c027569d2859c74c11ce007fdd6e0279a84ae67b565260692a6b854b1f093d3", size = 3724232, upload-time = "2026-11-17T13:17:27.631Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/8b/4a6fad4b14df075f13b847a12752ca6f7d442259888f7c5f0a75f2dc5ae6/ngrok-1.8.0-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:6dba1177278596e21bed5eff6f9fd02560f348a4ce0022bf6075f0b700134e2a", size = 3504055, upload-time = "2026-11-17T13:19:36.23Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/49/8602ea980cab4aaa779ed5fbf6e292c2ff690dad69f357a084a52700dcef/ngrok-1.8.0-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:293bc61321f472158b0ef083b976d561eb704143ce07b7175ae1b0ddaa12c361", size = 3823143, upload-time = "2026-11-17T13:19:55.672Z" },
+    { url = "https://files.pythonhosted.org/packages/08/e4/bef74152e77c9f3af030f4302332393a21df9c1e5848e6d8d069cb8ee114/ngrok-1.8.0-cp310-abi3-win32.whl", hash = "sha256:886ef9a65eb2ff21f699636ec2f0573e03ee859ce100ebb229c881fa43588227", size = 3102260, upload-time = "2026-11-17T13:17:13.904Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/e5/e2227113ab8d197ec0eb9270ea6c052ddc53fb27c20dda99a4b5a7a1b1ff/ngrok-1.8.0-cp310-abi3-win_amd64.whl", hash = "sha256:b12dd8a0f8b11f189ade25aed923c4783f82d599c4011d383c6255d5f226fdde", size = 3657753, upload-time = "2026-11-17T13:16:14.618Z" },
+    { url = "https://files.pythonhosted.org/packages/09/72/7f174f184a8c0c6e4ebddaed481b99b9403653a84bdf2ea18d0806ade8a4/ngrok-1.8.0-cp310-abi3-win_arm64.whl", hash = "sha256:6c9edef2b9a32b2b0fc13831200f4722c061de6d90bae515a2216883d6db267f", size = 3378693, upload-time = "2026-11-17T13:16:44.159Z" },
+]
+
+[[package]]
 name = "noisereduce"
 version = "3.0.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1347,6 +1367,7 @@ dependencies = [
     { name = "httpx" },
     { name = "huggingface-hub" },
     { name = "librosa" },
+    { name = "ngrok" },
     { name = "numpy" },
     { name = "praat-parselmouth" },
     { name = "pydantic" },
@@ -1400,6 +1421,7 @@ requires-dist = [
     { name = "huggingface-hub", specifier = ">=0.29.0,<1" },
     { name = "librosa", specifier = ">=0.10.2,<0.11" },
     { name = "matplotlib", marker = "extra == 'training'", specifier = ">=3.8.2,<4" },
+    { name = "ngrok", specifier = ">=1.5,<2" },
     { name = "noisereduce", marker = "extra == 'quality'", specifier = ">=3.0.0,<4" },
     { name = "numpy", specifier = ">=1.26.4,<2" },
     { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.18.0,<2" },
@@ -1428,7 +1450,7 @@ provides-extras = ["training", "quality", "onnx"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "av", specifier = ">=12,<16" },
+    { name = "av", specifier = ">=12,<20" },
     { name = "ffmpeg-python", specifier = ">=0.2,<1" },
     { name = "psutil", specifier = ">=6.0,<7" },
     { name = "pytest", specifier = ">=8.2,<9" },
