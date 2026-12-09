@@ -231,6 +231,20 @@ class TunnelService:
                            last_error)
             self.pm.stop(self._proc_name())
             time.sleep(1.5 + attempt)  # small backoff between attempts
+            # ngrok account exhausted (stale agent sessions hold the one static
+            # free-plan domain and the 3-session quota — ERR_NGROK_334/108):
+            # local ngrok.kill() cannot release them, and the authtoken cannot
+            # call the REST API to kill remote sessions (needs an API key).
+            # Falling back to the cloudflare quick tunnel guarantees a WORKING
+            # public URL instead of failing with no tunnel at all.
+            if (self.active_provider == "ngrok" and attempt + 1 < self.retries
+                    and self.binary_available()):
+                logger.warning(
+                    "ngrok attempts failing — switching to the cloudflare "
+                    "quick tunnel for a guaranteed public URL")
+                self.active_provider = "cloudflare"
+                self._clear_tunnel_log()
+                continue
         raise TunnelError(
             f"could not obtain a REACHABLE public URL (provider "
             f"{self.active_provider}) after {self.retries} attempts; "

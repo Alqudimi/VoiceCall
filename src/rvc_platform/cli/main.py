@@ -1035,6 +1035,24 @@ def web(
     finally:
         if stop_tunnel_thread:
             stop_tunnel_thread.set()
+        # SIGTERM-based stop asks uvicorn to run its shutdown hook, which stops
+        # the in-process ngrok listener and releases the account's one static
+        # domain + 3-session quota. On a hard kill (Colab interrupt) that hook
+        # never runs; stop the tunnel via the API ourselves so leftover agent
+        # sessions don't accumulate and lock future runs (ERR_NGROK_334/108).
+        if tunnel:
+            try:
+                _api(port, "/api/tunnel/stop", method="POST")
+            except Exception:  # noqa: BLE001 - best effort cleanup
+                pass
+        # belt & suspenders: a SIGKILLed server cannot answer anything — make
+        # sure no orphan uvicorn keeps the port (and the tunnel) hostage.
+        try:
+            if proc.poll() is None:
+                _terminate_group(proc.pid)
+                proc.wait(timeout=8)
+        except Exception:  # noqa: BLE001 - already gone is fine
+            pass
         try:
             _PID_FILE.unlink()
         except OSError:
