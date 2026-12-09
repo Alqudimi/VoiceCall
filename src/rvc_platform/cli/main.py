@@ -995,7 +995,7 @@ def inference(
 def web(
     host: str = typer.Option(None, "--host"),
     port: Optional[int] = typer.Option(None, "--port"),
-    tunnel: bool = typer.Option(False, "--tunnel", help="also start cloudflared"),
+    tunnel: bool = typer.Option(False, "--tunnel", help="also start a verified public tunnel (ngrok if NGROK_TOKEN is set, else cloudflare)"),
 ):
     """Launch the web API + dashboard (blocks; Ctrl-C to stop)."""
     from rvc_platform.infrastructure.config.loader import get_config
@@ -1012,19 +1012,73 @@ def web(
     # `web-stop` can terminate the whole tree with one SIGTERM->SIGKILL sequence
     proc = subprocess.Popen(cmd, start_new_session=True)
     _PID_FILE.write_text(str(proc.pid))
+    stop_tunnel_thread = None
     if tunnel:
-        time.sleep(2.5)
-        _start_tunnel(port)
+        _wait_for_server(port)
+        stop_tunnel_thread = _start_tunnel_via_api(port)
     try:
         proc.wait()
     except KeyboardInterrupt:
         _terminate_group(proc.pid)
         proc.wait()
     finally:
+        if stop_tunnel_thread:
+            stop_tunnel_thread.set()
         try:
             _PID_FILE.unlink()
         except OSError:
             pass
+
+
+def _wait_for_server(port: int, timeout_s: float = 30.0) -> None:
+    """Block until the spawned uvicorn answers locally (auth may 401 — fine)."""
+    import httpx
+
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            httpx.get(f"http://127.0.0.1:{port}/api/system", timeout=2.0)
+            return
+        except Exception:  # noqa: BLE001 - not up yet
+            time.sleep(0.5)
+    console.print("[yellow]server did not answer in time — starting tunnel anyway[/yellow]")
+
+
+def _start_tunnel_via_api(port: int):
+    """Start the tunnel through the app's own TunnelService (verified URL +
+    watchdog), then keep printing the CURRENT public URL (it changes on
+    watchdog restarts) until the server exits."""
+    import threading
+
+    # let the app come up before poking the API
+    _wait_for_server(port)
+    result = _api(port, "/api/tunnel/start")
+    stop_evt = threading.Event()
+
+    def _monitor():
+        last_url = None
+        while not stop_evt.wait(30.0):
+            status = _api(port, "/api/tunnel/status") or {}
+            url = status.get("url")
+            if url and url != last_url:
+                last_url = url
+                provider = status.get("provider") or "tunnel"
+                console.print(f"[green]public URL ({provider}, verified): {url}[/green]")
+            elif not url and last_url:
+                console.print("[yellow]tunnel lost — watchdog is recovering it…[/yellow]")
+                last_url = None
+
+    if result and result.get("url"):
+        console.print(
+            f"[green]public URL ({result.get('provider', 'tunnel')}, verified): "
+            f"{result['url']}[/green]")
+        thread = threading.Thread(target=_monitor, daemon=True)
+        thread.start()
+    else:
+        console.print(
+            "[red]tunnel could not be verified as reachable; "
+            "see the panel's System page for details[/red]")
+    return stop_evt
 
 
 def _terminate_group(pid: int) -> None:
@@ -1046,49 +1100,31 @@ def _terminate_group(pid: int) -> None:
         pass
 
 
-def _start_tunnel(port: int) -> None:
-    import subprocess as sp
+def _stop_tunnel(port: int | None = None) -> bool:
+    """Stop the app-managed tunnel via its API; legacy pid files cleaned too.
 
-    log = get_paths().logs / "tunnel.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with open(log, "ab") as fh:
-        proc = sp.Popen(
-            ["cloudflared", "tunnel", "--url", f"http://127.0.0.1:{port}",
-             "--no-autoupdate"],
-            stdout=fh, stderr=sp.STDOUT, start_new_session=True,
-        )
-    (get_paths().temp / "tunnel.pid").write_text(str(proc.pid))
-    import re
+    The tunnel now lives inside the app's TunnelService (verified URL +
+    watchdog) — the API call is the authoritative stop. The legacy pid-file
+    path only cleans up tunnels started by an older CLI.
+    """
+    from rvc_platform.infrastructure.config.loader import get_config
 
-    url = None
-    deadline = time.time() + 30
-    while time.time() < deadline and url is None:
-        data = log.read_text(encoding="utf-8", errors="replace")
-        match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", data)
-        url = match.group(0) if match else None
-        if url is None:
-            time.sleep(0.5)
-    if url:
-        console.print(f"[green]public URL: {url}[/green]")
-        (get_paths().temp / "tunnel.url").write_text(url)
-    else:
-        console.print("[red]tunnel URL not detected; see logs/tunnel.log[/red]")
-
-
-def _stop_tunnel() -> bool:
-    """Terminate a CLI-spawned cloudflared (if any). Returns stopped?"""
+    port = port or get_config().server.port
+    stopped = False
+    if _port_open(port):
+        result = _api(port, "/api/tunnel/stop")
+        if result is not None:
+            stopped = True
     pid_file = get_paths().temp / "tunnel.pid"
     try:
         pid = int(pid_file.read_text().strip())
-    except (OSError, ValueError):
-        return False
-    try:
         _terminate_group(pid)
-    except (ProcessLookupError, PermissionError):
+        stopped = True
+    except (OSError, ValueError, ProcessLookupError, PermissionError):
         pass
     pid_file.unlink(missing_ok=True)
     (get_paths().temp / "tunnel.url").unlink(missing_ok=True)
-    return True
+    return stopped
 
 
 @app.command("web-status")

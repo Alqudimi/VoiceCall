@@ -27,6 +27,9 @@ dependencies = [
     "pydantic>=2.8,<3",
     "pydantic-settings>=2.4,<3",
     "pyyaml>=6.0,<7",
+    # ngrok tunnel provider (optional at runtime — service falls back to the
+    # cloudflare quick tunnel when NGROK_TOKEN is unset or pkg unavailable)
+    "ngrok>=1.5,<2",
     # ---- CLI & tooling ----
     "typer>=0.12,<1",
     "rich>=13.7,<15",

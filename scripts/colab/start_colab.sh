@@ -156,6 +156,21 @@ say "cloudflared جاهز: $(cloudflared --version 2>&1 | head -n 1)"
 # Generate a fresh per-session UI/API key and show it once, in a copy-friendly box.
 RVC_AUTH_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
 export RVC_AUTH_TOKEN RVC_AUTH_ENABLED=true
+
+# Tunnel provider: ngrok when NGROK_TOKEN/NGROK_AUTHTOKEN is present (stable
+# domain, verified reachable, none of trycloudflare's NXDOMAIN instability),
+# else the free cloudflare quick tunnel — also verified before being printed.
+if [[ -n "${NGROK_TOKEN:-${NGROK_AUTHTOKEN:-}}" ]]; then
+  export RVC_TUNNEL_PROVIDER=ngrok
+  say 'مزوّد النفق: ngrok (توكن موجود في البيئة) — يُتحقق من صلاحية الرابط فعليًا قبل الطباعة.'
+else
+  export RVC_TUNNEL_PROVIDER=auto
+  say 'مزوّد النفق: cloudflare السريع (لا NGROK_TOKEN) — يُتحقق من صلاحية الرابط فعليًا قبل الطباعة.'
+fi
+export RVC_TUNNEL_VERIFY_TIMEOUT_S=40
+export RVC_TUNNEL_WATCHDOG_INTERVAL_S=10
+export RVC_TUNNEL_RESTART_LIMIT=12
+
 printf '\n+======================================================================+\n'
 printf '|      مفتاح دخول واجهة RVC — انسخه والصقه في إعدادات الواجهة        |\n'
 printf '+======================================================================+\n'
@@ -164,7 +179,16 @@ printf '+======================================================================+
 printf '| لا تشارك هذا المفتاح؛ صلاحية المفتاح مرتبطة بهذه الجلسة فقط.         |\n'
 printf '+======================================================================+\n\n'
 
-say 'تشغيل RVC Web Studio والنفق العام؛ ستظهر مخرجات الخادم والرابط الحي أدناه.'
+# Fallback access that never depends on any tunnel provider: Colab's own
+# port proxy works in the signed-in browser with no DNS at all.
+if python3 -c 'import google.colab' 2>/dev/null; then
+  say 'خطة بديلة إن لم يفتح رابط النفق — شغّل في خلية Python:'
+  say '    from google.colab.output import eval_js'
+  say '    print(eval_js("google.colab.kernel.proxyPort(8320)"))'
+fi
+
+say 'تشغيل RVC Web Studio والنفق العام؛ سيظهر الرابط الحي (بعد التحقق من صلاحيته) أدناه.'
+say 'إن سقط النفق لاحقًا سيُعاد تشغيله تلقائيًا ويُطبع الرابط الجديد.'
 say 'أوقف الخلية (Interrupt) لإنهاء الخادم والنفق.'
 printf '%s\n' '================================================================='
 cd "$PROJECT_DIR"

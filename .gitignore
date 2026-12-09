@@ -59,3 +59,4 @@ docs/*
 !docs/ARCHITECTURE.md
 !docs/SETUP.md
 !docs/TROUBLESHOOTING.md
+*.whl

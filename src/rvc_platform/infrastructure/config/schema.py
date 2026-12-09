@@ -102,6 +102,14 @@ class TunnelConfig(BaseModel):
     binary: str = "cloudflared"
     retries: int = Field(default=3, ge=1, le=10)
     start_timeout_s: float = Field(default=30.0, ge=5.0, le=120.0)
+    # provider: auto | cloudflare | ngrok — 'auto' picks ngrok when
+    # NGROK_TOKEN/NGROK_AUTHTOKEN is set (stable domain, no NXDOMAIN class
+    # of failures) and falls back to trycloudflare otherwise.
+    provider: Literal["auto", "cloudflare", "ngrok"] = "auto"
+    ngrok_token: str = ""          # prefer env NGROK_TOKEN at runtime
+    verify_timeout_s: float = Field(default=40.0, ge=5.0, le=120.0)
+    watchdog_interval_s: float = Field(default=10.0, ge=2.0, le=60.0)
+    restart_limit: int = Field(default=12, ge=1, le=100)
 
 
 class OptimizerConfig(BaseModel):
@@ -247,6 +255,10 @@ ENV_OVERRIDES = {
     "RVC_BLOCK_MS": ("realtime", "block_ms"),
     "RVC_TRAIN_SR": ("training", "sample_rate"),
     "RVC_TUNNEL_ENABLED": ("tunnel", "enabled"),
+    "RVC_TUNNEL_PROVIDER": ("tunnel", "provider"),
+    "RVC_TUNNEL_VERIFY_TIMEOUT_S": ("tunnel", "verify_timeout_s"),
+    "RVC_TUNNEL_WATCHDOG_INTERVAL_S": ("tunnel", "watchdog_interval_s"),
+    "RVC_TUNNEL_RESTART_LIMIT": ("tunnel", "restart_limit"),
     "RVC_LOG_LEVEL": ("logging", "level"),
     # ---- ULTIMATE AI VOICE OPTIMIZER ----
     "RVC_OPT_EMBEDDER": ("optimizer", "embedder"),

@@ -6,6 +6,7 @@ Everything downstream depends on interfaces (see core/interfaces.py).
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -162,6 +163,13 @@ def create_app() -> FastAPI:
     config = get_config()
     paths = get_paths().ensure()
 
+    # the app may be launched on a custom uvicorn --port; the tunnel must
+    # point at the REAL server port, not the config default (RVC_SERVER_PORT
+    # wins because uvicorn reads the same env through config when unset)
+    actual_port = int(os.environ.get("RVC_TUNNEL_TARGET_PORT",
+                                     os.environ.get("RVC_SERVER_PORT",
+                                                    config.server.port)))
+
     # ---- device & engines ----
     device_index = None
     if config.engine.device.startswith("cuda"):
@@ -211,9 +219,14 @@ def create_app() -> FastAPI:
 
     realtime_service = RealtimeService(profile, repository)
     tunnel_service = TunnelService(
-        process_manager, config.server.port, retries=config.tunnel.retries,
+        process_manager, actual_port, retries=config.tunnel.retries,
         start_timeout_s=config.tunnel.start_timeout_s,
         binary=config.tunnel.binary,            # tunnel.binary knob
+        provider=config.tunnel.provider,       # auto|cloudflare|ngrok (env RVC_TUNNEL_PROVIDER)
+        ngrok_token=config.tunnel.ngrok_token,  # ngrok authtoken (env NGROK_TOKEN wins)
+        verify_timeout_s=config.tunnel.verify_timeout_s,
+        watchdog_interval_s=config.tunnel.watchdog_interval_s,
+        restart_limit=config.tunnel.restart_limit,
     )
 
     system_service = SystemService(

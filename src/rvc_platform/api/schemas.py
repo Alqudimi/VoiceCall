@@ -81,6 +81,7 @@ class TrainingExportRequest(BaseModel):
 class TunnelActionResponse(BaseModel):
     running: bool
     url: str | None = None
+    provider: str | None = None
     message: str = ""
 
 

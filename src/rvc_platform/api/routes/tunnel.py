@@ -1,4 +1,4 @@
-"""Cloudflare tunnel routes."""
+"""Public tunnel routes (ngrok / cloudflare quick tunnel)."""
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
@@ -19,7 +19,8 @@ def start(request: Request):
         status = _svc(request)["tunnel"].start()
         return TunnelActionResponse(
             running=status["running"], url=status["url"],
-            message="tunnel active — auth token is now required for API access",
+            provider=status.get("provider"),
+            message="tunnel active and verified reachable — auth token is now required for API access",
         )
     except TunnelError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -38,5 +39,10 @@ def status(request: Request):
 @router.get("/logs")
 def logs(request: Request, lines: int = 60):
     svc = _svc(request)
-    proc = svc["processes"].get("cloudflared")
-    return {"lines": proc.tail(lines) if proc else []}
+    tunnel = svc["tunnel"]
+    # whichever provider is active owns the process entry
+    for name in (tunnel._proc_name(), tunnel.PROCESS_NAME, tunnel.NGROK_PROCESS_NAME):
+        proc = svc["processes"].get(name)
+        if proc:
+            return {"lines": proc.tail(lines)}
+    return {"lines": []}
