@@ -90,28 +90,31 @@
   color-scheme: light;
 }
 
-/* ---------- الثيم الداكن (اختياري — حبر على ورق معكوس) ---------- */
+/* ---------- الثيم الداكن (من نظام التصميم — نمط dark:) ----------
+   في التصميم الجوالي: العناصر الثابتة (TopAppBar/BottomNav) تتحول إلى
+   inverse-surface #30312E مع نصوص inverse-on-surface — أي "حبر على ورق معكوس".
+   هنا الطبقات تتبع نفس المنطق المقلوب لنظام التصميم. */
 [data-theme="dark"] {
-  --surface: #1b1c19;
-  --surface-dim: #191a17;
-  --surface-low: #23241f;
+  --surface: #30312e;            /* inverse-surface — خلفية العناصر الثابتة والصفحة */
+  --surface-dim: #1b1c19;
+  --surface-low: #2b2c27;
   --surface-c: #23241f;
   --surface-c-low: #23241f;
-  --surface-c-high: #2b2c27;
-  --surface-c-highest: #333430;
-  --surface-c-lowest: #23241f;
-  --paper: #23241f;
+  --surface-c-high: #3a3b36;
+  --surface-c-highest: #44453f;
+  --surface-c-lowest: #35362f;   /* البطاقات على الخلفية الداكنة */
+  --paper: #35362f;
 
-  --on-surface: #f2f1ec;
+  --on-surface: #f2f1ec;         /* inverse-on-surface */
   --on-surface-var: #c4c5d8;
   --ink-navy: #e4e6ff;
 
   --outline: #8d90a1;
   --outline-var: #444656;
 
-  --primary: #bac3ff;
+  --primary: #bac3ff;            /* نص أزرق فاتح على الداكن */
   --primary-strong: #dee1ff;
-  --primary-container: #3155f5;
+  --primary-container: #3155f5;  /* الأزرق يبقى حاوية ملونة كالتصميم dark:bg-primary */
   --on-primary-container: #e4e6ff;
   --primary-fixed: #0038dc;
   --primary-fixed-dim: #0031c5;
@@ -136,26 +139,26 @@
   --error-container: #93000a;
   --on-error-container: #ffdad6;
 
-  --inverse-surface: #f2f1ec;
+  --inverse-surface: #f2f1ec;   /* معكوس العكسي = الورق الفاتح */
   --inverse-on-surface: #30312e;
 
   --ok: #5fdaca;    --ok-soft: #005049;
   --warn: #ffb4a5;  --warn-soft: #a93721;
   --bad: #ffb4ab;   --bad-soft: #93000a;
   --info: #bac3ff;  --info-soft: #0031c5;
-  --idle: #8d90a1;  --idle-soft: #2b2c27;
+  --idle: #8d90a1;  --idle-soft: #3a3b36;
 
   --chart-1: #bac3ff;  --chart-2: #5fdaca;  --chart-3: #ffb4a5;
   --chart-4: #dee1ff; --chart-5: #83fcec;  --chart-6: #8d90a1;
   --chart-7: #e4e6ff; --chart-8: #fd7458;
 
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-2: 0 4px 16px -6px rgba(0, 0, 0, 0.4);
-  --shadow-3: 0 12px 36px -12px rgba(0, 0, 0, 0.5);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 4px 16px -6px rgba(0, 0, 0, 0.5);
+  --shadow-3: 0 12px 36px -12px rgba(0, 0, 0, 0.6);
 
-  --focus-ring: 0 0 0 3px rgba(186, 195, 255, 0.35);
+  --focus-ring: 0 0 0 3px rgba(186, 195, 255, 0.4);
 
-  --scrim: rgba(0, 0, 0, 0.5);
+  --scrim: rgba(0, 0, 0, 0.55);
 
   color-scheme: dark;
 }

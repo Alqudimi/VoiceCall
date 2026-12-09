@@ -73,11 +73,44 @@ export function initShell() {
   buildTopbar(page);
   buildStateStrip();
   buildFooter();
+  buildBottomNav(pageId);
 
   startStatusLoop();
   bindShortcuts(pageId);
 
   return qs("#page");
+}
+
+/* ------------------------------ شريط التنقل السفلي (الجوال — نمط التصميم) ------------------------------
+   أربع تبويبات كبرى كالتصميم الجوالي: الرئيسية / الاستوديو / الذكاء / النظام —
+   التبويب النشط كبسولة primary-container (معبأة في الداكن). يظهر ≤1024px فقط
+   (display عبر CSS) ويُخفى فوق ذلك؛ العمود الجانبي يظل التنقل الكامل عبر الدرج.
+-------------------------------------------------------------------------------------------- */
+
+function buildBottomNav(pageId) {
+  if (qs("#bottom-nav")) return;
+
+  const TABS = [
+    { id: "overview", ar: "الرئيسية", en: "Overview", ico: "gauge", match: ["dashboard", "analytics", "monitor"] },
+    { id: "studio", ar: "الاستوديو", en: "Studio", ico: "mic", match: ["models", "evaluate", "convert", "batch", "history", "realtime", "forgestream"] },
+    { id: "intelligence", ar: "الذكاء", en: "Intelligence", ico: "brain", match: ["optimizer", "sessions"] },
+    { id: "system", ar: "النظام", en: "System", ico: "settings", match: ["vcforge", "training", "hf", "settings", "guide"] },
+  ];
+
+  const nav = el("nav", { class: "bottom-nav", id: "bottom-nav", "aria-label": S("التنقل الرئيسي", "Primary Navigation") });
+  for (const tab of TABS) {
+    const on = tab.match.includes(pageId);
+    const a = el("a", {
+      class: `bn-item${on ? " on" : ""}`,
+      href: `/${tab.match[0]}`,
+      "aria-current": on ? "page" : null,
+    }, [
+      el("span", { class: "bn-ico" }, [icon(tab.ico, 22)]),
+      el("span", { class: "bn-label" }, [S(tab.ar, tab.en)]),
+    ]);
+    nav.append(a);
+  }
+  document.body.append(nav);
 }
 
 /* ------------------------------ العمود الجانبي المرآوي ------------------------------ */

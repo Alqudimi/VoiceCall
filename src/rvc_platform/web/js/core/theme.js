@@ -16,7 +16,7 @@ export function getTheme() {
 export function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", theme === "light" ? "#fbf9f4" : "#1b1c19");
+  if (meta) meta.setAttribute("content", theme === "light" ? "#fbf9f4" : "#30312e");
 }
 
 export function setTheme(theme) {

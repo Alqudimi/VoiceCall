@@ -310,7 +310,7 @@
   .nav-cta .pulse-dot { margin: 0; }
 }
 
-/* ≤1024px: الجوال — العمود درج منزلق + شريط علوي مضغوط */
+/* ≤1024px: الجوال — نمط التصميم: TopAppBar مصغر + BottomNav ثابت + درج */
 @media (max-width: 1024px) {
   .sidebar {
     position: fixed;
@@ -347,11 +347,91 @@
   }
   .sidebar-backdrop.show { opacity: 1; pointer-events: auto; }
 
+  /* TopAppBar الجوالي (نمط التصميم): 56px + هوية مصغرة + bg-surface */
   .menu-btn { display: inline-flex; }
-  .topbar { padding: 0 var(--sp-3); }
-  .page { padding: var(--sp-4); gap: var(--sp-6); }
+  .topbar {
+    min-height: 56px;
+    height: auto;
+    padding: var(--sp-1) var(--sp-3);
+    gap: var(--sp-2);
+    background: var(--surface);
+    z-index: 40;
+  }
+  [data-theme="dark"] .topbar { background: var(--inverse-surface); }
+  .topbar-title { font-size: var(--fs-2xl); font-weight: 600; letter-spacing: var(--font-track-tight); }
+  .topbar-search { display: none; }
+
+  /* المحتوى: عمود واحد max-w-md + قاعدة للـ BottomNav (نمط pb-24) */
+  .page {
+    width: 100%;
+    max-width: 28rem;
+    margin: 0 auto;
+    padding: var(--sp-3) var(--sp-3) calc(76px + var(--sp-4));
+    gap: var(--sp-3);
+  }
   .state-strip { padding: var(--sp-2) var(--sp-3); }
-  .footer { padding: var(--sp-3) var(--sp-4); }
+  .footer {
+    padding: var(--sp-3) var(--sp-4) calc(76px + var(--sp-2));
+    background: transparent;
+    border-top: 0;
+    justify-content: center;
+  }
+
+  /* ---------- BottomNav (شريط التنقل السفلي — نمط التصميم) ---------- */
+  .bottom-nav {
+    position: fixed;
+    bottom: 0;
+    inset-inline: 0;
+    z-index: 50;
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    padding: 6px 8px;
+    padding-bottom: max(6px, env(safe-area-inset-bottom, 6px));
+    background: var(--surface-low);
+    border-top: 1px solid var(--outline-var);
+    box-shadow: 0 -2px 10px rgba(27, 28, 25, 0.05);
+  }
+  [data-theme="dark"] .bottom-nav {
+    background: var(--inverse-surface);
+    border-top-color: var(--outline-var);
+  }
+  .bottom-nav .bn-item {
+    flex: 0 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-height: 44px;
+    min-width: 64px;
+    padding: 6px var(--sp-3);
+    border-radius: 0.75rem;
+    color: var(--on-surface-var);
+    text-decoration: none !important;
+    transition: background var(--tr-fast), color var(--tr-fast), transform var(--tr-fast);
+  }
+  .bottom-nav .bn-item:active { transform: scale(0.95); }
+  .bottom-nav .bn-item .bn-ico { display: inline-flex; }
+  .bottom-nav .bn-item .bn-ico svg { width: 22px; height: 22px; }
+  .bottom-nav .bn-item .bn-label {
+    font-family: var(--font-label);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    line-height: 1.2;
+  }
+  .bottom-nav .bn-item:hover { background: var(--surface-c-high); color: var(--on-surface); }
+  [data-theme="dark"] .bottom-nav .bn-item:hover { background: var(--surface-c-high); color: var(--inverse-on-surface); }
+  /* التبويب النشط — كبسولة primary-container معبأة كالتصميم */
+  .bottom-nav .bn-item.on {
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+    font-weight: 600;
+  }
+  [data-theme="dark"] .bottom-nav .bn-item.on {
+    background: var(--primary);
+    color: var(--on-primary);
+  }
 }
 
 /* ≥1025px: البحث في الشريط العلوي */
@@ -361,7 +441,10 @@
 
 /* الشاشات الصغيرة جدًا */
 @media (max-width: 480px) {
-  .page { padding: var(--sp-3); }
+  .page { padding-inline: var(--sp-2); }
   .page-actions { width: 100%; }
   .topbar-title .crumb { display: none; }
+  .bottom-nav .bn-item { min-width: 56px; padding-inline: var(--sp-2); }
 }
+
+/* ≥1025px: BottomNav غير موجود أصلًا (يُبنى في JS للجوال فقط) */
