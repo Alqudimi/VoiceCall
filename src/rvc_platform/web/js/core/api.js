@@ -291,17 +291,47 @@ export function openEvents() {
   let closed = false;
   let source = null;
   let timer = null;
+  let graceTimer = null;
+
+  /* 'متصل' تُثبت عند استقبال أي رسالة فعليًا (hello/حدث/تعليق keepalive)،
+     لا عند مجرد غياب خطأ — المتصفح يطلق onerror لأي رفق عابر ثم يعيد
+     الاتصال من تلقاء نفسه؛ اعتبار كل onerror 'غير متصل' يجعل الشارة
+     تتقلب 'متصل/غير متصل' إلى ما لا نهاية عبر الأنفاق العامة
+     (trycloudflare يقطع الاتصالات الخاملة دوريًا). */
+  const markConnected = () => {
+    if (closed) return;
+    if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }
+    if (!sseState.connected) bus.emit("sse", { connected: true });
+  };
+
+  /* pagehide: الموقع متعدد الصفحات — كل initShell() يفتح SSE جديدًا؛
+     دون إغلاق القديم تتضاعف اتصالات شبح (كل صفحة زارها المستخدم تبقي
+     بثًا مفتوحًا على الخادم). أغلق النافذة الحالية عند مغادرة الصفحة. */
+  const onPageHide = () => {
+    if (!closed) {
+      closed = true;
+      clearTimeout(timer);
+      if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }
+      if (source) { try { source.close(); } catch { /* ignore */ } }
+      source = null;
+      sseHandle = null;
+      window.removeEventListener("pagehide", onPageHide);
+    }
+  };
+  window.addEventListener("pagehide", onPageHide, { once: true });
 
   const connect = () => {
     if (closed) return;
     source = new EventSource(authUrl("/events"));
     source.addEventListener("hello", () => {
       attempts = 0;
-      bus.emit("sse", { connected: true });
+      markConnected();
     });
+    source.onmessage = () => { markConnected(); };          /* keepalive/غير مسمّى */
     for (const name of SSE_EVENTS) {
       source.addEventListener(name, (ev) => {
         if (name === "hello") return;
+        markConnected();
         let payload;
         try { payload = JSON.parse(ev.data); } catch { return; }
         if (payload && typeof payload === "object" && "payload" in payload && payload.payload != null) {
@@ -311,13 +341,24 @@ export function openEvents() {
       });
     }
     source.onerror = () => {
-      bus.emit("sse", { connected: false });
+      /* حقنة صبر 6 ث: onerror يُطلق لأي انتقال شبكي عابر (والأنفاق
+         العامة تقطع الاتصالات الخاملة دوريًا ثم يعيد المتصفح فتحها
+         فورًا). الشارة تظل 'متصل' طالما عادت الرسائل خلال 6 ثوانٍ؛
+         فقط عند صمت كامل عندها نُعلن 'غير متصل' وننتقل للاستقصاء.
+         كنا نغلق فورًا ونعيد بـbackoff أُسّي يصل 32 ث — كان يجعل
+         النافذة 'غير متصل' أطول من الانقطاع نفسه ويقلب الشارة
+         'متصل/غير متصل' إلى ما لا نهاية. */
       try { source.close(); } catch { /* ignore */ }
       source = null;
       if (closed) return;
       attempts += 1;
-      const delay = Math.min(30000, 1000 * 2 ** Math.min(attempts, 5));
+      const delay = Math.min(5000, 700 * Math.min(attempts, 6));
       timer = setTimeout(connect, delay);
+      if (graceTimer) clearTimeout(graceTimer);
+      graceTimer = setTimeout(() => {
+        graceTimer = null;
+        if (sseState.connected) bus.emit("sse", { connected: false });
+      }, 6000);
     };
   };
 
@@ -327,8 +368,10 @@ export function openEvents() {
     close() {
       closed = true;
       clearTimeout(timer);
+      if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }
       if (source) { try { source.close(); } catch { /* ignore */ } }
-      bus.emit("sse", { connected: false });
+      window.removeEventListener("pagehide", onPageHide);
+      if (sseState.connected) bus.emit("sse", { connected: false });
       sseHandle = null;
     },
     restart() {
@@ -363,6 +406,10 @@ export function liveData(eventName, handler, pollFn, pollMs = 3000) {
     else startPolling();
   });
 
+  /* لا نبقى على الاستقصاء أبدًا ونحن بلا بث مفتوح: افتح SSE أولًا ثم دع
+     الأحداث توقف الاستقصاء (بدء الاستقصاء قبل hello مباشرة كان يجعل
+     الصفحة تبدأ 'غير متصل' لعدة ثوانٍ في كل تحميل). */
+  openEvents();
   if (!isLive()) startPolling();
 
   return () => { off(); offSse(); stopPolling(); };
