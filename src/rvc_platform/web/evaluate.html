@@ -1,14 +1,17 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl" data-theme="dark">
+<html lang="ar" dir="rtl" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" content="#070b15">
+  <meta name="theme-color" content="#fbf9f4">
   <meta name="description" content="استوديو الصوت العراقي — Model evaluation — quality report per model">
   <title>تقييم النماذج · استوديو الصوت العراقي</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+Arabic:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/layout.css">
@@ -20,6 +23,7 @@
       try {
         var t = localStorage.getItem("ivs_theme");
         if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+        else document.documentElement.dataset.theme = "light";
         var l = localStorage.getItem("ivs_lang");
         if (l === "en") { document.documentElement.lang = "en"; document.documentElement.dir = "ltr"; }
       } catch (e) { /* ignore */ }

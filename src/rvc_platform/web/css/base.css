@@ -1,5 +1,6 @@
 /* ============================================================
-   base.css — إعادة الضبط والأساسيات والمرافق العامة
+   base.css — إعادة الضبط والأساسيات (Atelier)
+   ورق فاتح، حبر كحلي، خطوط Sora/DM Sans/Public Sans/Mono
    ============================================================ */
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -8,17 +9,17 @@ html { -webkit-text-size-adjust: 100%; }
 
 body {
   margin: 0;
-  font-family: var(--font-sans);
-  font-size: var(--fs-md);
-  line-height: 1.65;
-  color: var(--text-1);
-  background: var(--bg-0);
+  font-family: var(--font-body);
+  font-size: var(--fs-lg);       /* body-md 14px */
+  line-height: 1.55;
+  color: var(--on-surface);
+  background: var(--surface-low);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   min-height: 100vh;
 }
 
-/* خلفية زخرفية خفيفة */
+/* زخرفة ورقية خفيفة جدًا — تلميح نسيج، لا "توهج" */
 body::before {
   content: "";
   position: fixed;
@@ -26,103 +27,84 @@ body::before {
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(900px 480px at 85% -10%, var(--brand-soft), transparent 60%),
-    radial-gradient(700px 420px at 10% 110%, rgba(139, 92, 246, 0.10), transparent 60%);
+    radial-gradient(1100px 500px at 8% -12%, rgba(49, 85, 245, 0.05), transparent 62%),
+    radial-gradient(900px 460px at 96% 108%, rgba(0, 90, 82, 0.04), transparent 60%);
 }
 
-h1, h2, h3, h4, h5 { margin: 0; font-weight: 700; line-height: 1.4; }
+h1, h2, h3, h4, h5 {
+  margin: 0;
+  font-family: var(--font-display);           /* Sora */
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: var(--font-track-tight);
+  color: var(--on-surface);
+}
 p { margin: 0 0 var(--sp-3); }
 p:last-child { margin-bottom: 0; }
-a { color: var(--brand-1); text-decoration: none; }
+a { color: var(--primary); text-decoration: none; }
 a:hover { text-decoration: underline; }
 img, svg, canvas { max-width: 100%; }
 code, pre, .latin { font-family: var(--font-mono); }
 .latin { direction: ltr; unicode-bidi: embed; }
-hr { border: 0; border-top: 1px solid var(--border-1); margin: var(--sp-4) 0; }
+hr { border: 0; border-top: 1px solid var(--outline-var); margin: var(--sp-4) 0; }
 
-::selection { background: var(--brand-glow); color: var(--text-inv); }
+::selection { background: var(--primary-fixed); color: var(--on-primary-fixed); }
 
-/* أشرطة التمرير */
-* { scrollbar-width: thin; scrollbar-color: var(--border-2) transparent; }
-*::-webkit-scrollbar { width: 10px; height: 10px; }
+/* أشرطة التمرير — رقيقة بلون الخط الرقيق */
+* { scrollbar-width: thin; scrollbar-color: var(--outline-var) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
 *::-webkit-scrollbar-thumb {
-  background: var(--border-2);
+  background: var(--outline-var);
   border-radius: var(--r-full);
-  border: 2px solid transparent;
-  background-clip: content-box;
 }
-*::-webkit-scrollbar-thumb:hover { background-color: var(--text-3); }
+*::-webkit-scrollbar-thumb:hover { background-color: var(--outline); }
 *::-webkit-scrollbar-track { background: transparent; }
 
 :focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--r-sm); }
 :focus:not(:focus-visible) { outline: none; }
 
-/* عناصر النماذج الأساسية ترث الخط */
+/* عناصر النماذج ترث الخط وتبلغ 44px للمس */
 button, input, select, textarea { font: inherit; color: inherit; }
 
-/* ---------- مرافق التخطيط ---------- */
-.row { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
-.row.between { justify-content: space-between; }
-.row.end { justify-content: flex-end; }
-.row.tight { gap: var(--sp-2); }
-.col { display: flex; flex-direction: column; gap: var(--sp-3); }
-
-.stack { display: flex; flex-direction: column; gap: var(--sp-4); }
-.stack.tight { gap: var(--sp-2); }
-
-.grid { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
-.grid.cols-2 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
-.grid.cols-3 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-.grid.cols-4 { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
-.grid.side { align-items: start; }
-.grid .span-2 { grid-column: span 2; }
-
-.muted { color: var(--text-3); }
-.dim { color: var(--text-2); }
-.small { font-size: var(--fs-sm); }
-.xs { font-size: var(--fs-xs); }
-.bold { font-weight: 700; }
-.center { text-align: center; }
-.nowrap { white-space: nowrap; }
-.break-all { word-break: break-all; }
-.mt-2 { margin-top: var(--sp-2); }
-.mt-4 { margin-top: var(--sp-4); }
-.grow { flex: 1; }
-.hidden { display: none !important; }
-
-/* اتجاه LTR للمحتوى اللاتيني داخل صفحة RTL */
-.ltr { direction: ltr; text-align: left; }
-
-/* ---------- حركات ---------- */
-@keyframes spin { to { transform: rotate(360deg); } }
-@keyframes pulse-dot {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.82); }
+input, select, textarea {
+  min-height: 44px;
+  border: 1px solid var(--outline-var);
+  border-radius: var(--r-md);
+  background: var(--surface-c-lowest);
+  padding: 8px var(--sp-3);
+  transition: border-color var(--tr-fast), box-shadow var(--tr-fast);
 }
-@keyframes shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+input:hover, select:hover, textarea:hover { border-color: var(--outline); }
+input:focus, select:focus, textarea:focus {
+  border-color: var(--primary-container);
+  box-shadow: 0 0 0 1px var(--primary-container);
+  outline: none;
 }
-@keyframes fade-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@keyframes slide-in { from { opacity: 0; transform: translateY(10px) scale(0.985); } to { opacity: 1; transform: none; } }
-@keyframes bar-fill { from { width: 0; } }
-@keyframes indeterminate {
-  0% { inset-inline-start: -35%; inset-inline-end: 100%; }
-  60% { inset-inline-start: 100%; inset-inline-end: -35%; }
-  100% { inset-inline-start: 100%; inset-inline-end: -35%; }
+input[type="checkbox"], input[type="radio"] { min-height: 0; }
+textarea { resize: vertical; }
+label { font-family: var(--font-label); font-size: var(--fs-sm); font-weight: 500; }
+
+/* تحديد النص العربي داخل الأسطر اللاتينية وvice versa */
+.latin, .num, .mono { font-variant-numeric: tabular-nums; }
+
+/* الأرقام التقنية — IBM Plex Mono */
+.num, .mono, .font-mono-tech {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-.fade-in { animation: fade-in var(--tr-med) both; }
-
+/* تقليل الحركة لمن يفضلونه */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
-/* ---------- الطباعة ---------- */
+/* الطباعة — ورق نظيف */
 @media print {
-  .sidebar, .topbar, .footer, .toasts, .modal-root, .palette-backdrop { display: none !important; }
   body { background: #fff; }
+  .sidebar, .topbar, .footer, .toasts { display: none !important; }
 }

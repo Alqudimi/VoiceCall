@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from rvc_platform import __version__
 from rvc_platform.api.routes import (
+    auth as auth_routes,
     conversion,
     huggingface,
     models,
@@ -45,14 +46,14 @@ from rvc_platform.infrastructure.paths import get_paths
 from rvc_platform.infrastructure.persistence.model_repository import ModelRepository
 from rvc_platform.infrastructure.persistence.voiceprint_repository import VoiceprintRepository
 from rvc_platform.infrastructure.processes.manager import ProcessManager
-from rvc_platform.infrastructure.security.auth import TokenAuth
+from rvc_platform.infrastructure.security.auth import SessionAuth, TokenAuth, UserStore
 from rvc_platform.utils.device import select_device
 
 logger = logging.getLogger(__name__)
 
 
 class _AuthGuardMiddleware:
-    """Pure ASGI bearer-token guard for /api/* routes.
+    """Pure ASGI guard for /api/* routes — session cookie OR bearer token.
 
     Deliberately NOT ``@app.middleware("http")`` (BaseHTTPMiddleware): a
     function middleware replays the inner app's response body and, combined
@@ -61,15 +62,18 @@ class _AuthGuardMiddleware:
     ASGI middleware short-circuits with a single, correctly framed response
     and never touches successful response bodies.
 
-    Token transport (both constant-time compared):
-    * ``Authorization: Bearer <token>`` header — the primary path for fetch/XHR.
-    * ``?token=<token>`` query parameter — REQUIRED fallback for browser
-      primitives that cannot set headers: ``EventSource`` (SSE), ``<audio>``
-      and ``<img>`` elements. Limited to GET/HEAD to keep the surface small.
-      The realtime WebSocket already uses the same pattern (close code 4401).
-      Trade-off (accepted, same as the WS): query strings may appear in
-      reverse-proxy access logs — rotate ``server.auth_token`` if that
-      matters for your deployment.
+    Two credentials, deliberately separated:
+    * **``vc_session`` cookie** — set by ``POST /api/auth/login`` from the
+      control panel (username + password, once). Authorizes the whole panel;
+      no token involved.
+    * **Bearer token** — for access from OUTSIDE the panel: scripts, CI,
+      tunnels. ``Authorization: Bearer <token>`` header, plus a
+      ``?token=<token>`` query fallback for browser primitives that cannot
+      set headers (``EventSource`` SSE, ``<audio>``, ``<img>``), limited to
+      GET/HEAD. The realtime WebSocket uses the same pattern (close 4401).
+
+    ``/api/auth/*`` and ``/api/health`` are always public (login itself
+    cannot require being logged in).
     """
 
     def __init__(self, app, auth) -> None:
@@ -79,11 +83,29 @@ class _AuthGuardMiddleware:
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] == "http":
             path = scope.get("path", "")
+            public = (
+                path.startswith("/api/auth")
+                or path.startswith("/api/health")
+            )
             if (
                 path.startswith("/api")
-                and not path.startswith("/api/health")
+                and not public
                 and self.auth.enabled
             ):
+                # 1) session cookie (panel login) — fingerprint-bound HMAC
+                cookie_value = None
+                for key, value in scope.get("headers", []):
+                    if key == b"cookie":
+                        for part in value.decode("latin-1").split(";"):
+                            k, _, v = part.strip().partition("=")
+                            if k == "vc_session":
+                                cookie_value = v
+                        break
+                if cookie_value and self.auth.sessions.check_raw(scope, cookie_value):
+                    await self.app(scope, receive, send)
+                    return
+
+                # 2) bearer header / ?token= (external access)
                 auth_header = None
                 for key, value in scope.get("headers", []):
                     if key == b"authorization":
@@ -105,12 +127,34 @@ class _AuthGuardMiddleware:
                                 break
                     if not allowed:
                         response = JSONResponse(
-                            {"detail": "missing or invalid bearer token"},
+                            {"detail": "unauthorized — log in from the panel or use a bearer token"},
                             status_code=401,
                         )
                         await response(scope, receive, send)
                         return
         await self.app(scope, receive, send)
+
+
+def _load_or_create_session_key(logs_dir: Path) -> str:
+    """A stable session-signing key, persisted in logs/session.key.
+
+    Independent from the bearer token on purpose: rotating the API token
+    (or enabling it when a tunnel opens) must not log everyone out of the
+    panel mid-session.
+    """
+    key_file = logs_dir / "session.key"
+    try:
+        existing = key_file.read_text(encoding="utf-8").strip()
+        if existing:
+            return existing
+    except FileNotFoundError:
+        pass
+    import secrets as _secrets
+
+    key = _secrets.token_urlsafe(32)
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    key_file.write_text(key, encoding="utf-8")
+    return key
 
 
 def create_app() -> FastAPI:
@@ -192,9 +236,15 @@ def create_app() -> FastAPI:
     )
 
     token = config.server.effective_token(paths.logs / "auth.token") if config.server.auth_enabled else config.server.auth_token
-    auth = TokenAuth(token, enabled=config.server.auth_enabled)
+    # panel sessions: username+password once → cookie (14 days);
+    # bearer token stays for external/programmatic access only.
+    users = UserStore(paths.logs / "auth_users.json")
+    sessions = SessionAuth(secret=_load_or_create_session_key(paths.logs))
+    auth = TokenAuth(token, enabled=config.server.auth_enabled, sessions=sessions, users=users)
     if config.server.auth_enabled and config.server.auth_token == "":
         logger.warning("auth enabled with auto-generated token — see logs/auth.token")
+    if users.empty():
+        logger.info("panel auth: no accounts yet — /login offers one-time setup")
 
     def enable_auth_for_tunnel() -> None:
         if not auth.enabled:
@@ -256,6 +306,7 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(system.router)
+    app.include_router(auth_routes.router)
     app.include_router(huggingface.router)
     app.include_router(models.router)
     app.include_router(conversion.router)
@@ -274,6 +325,7 @@ def create_app() -> FastAPI:
         # صفحات لوحة التحكم متعددة الصفحات — روابط نظيفة بلا امتداد.
         # تُسجَّل بعد كل مسارات /api وم Mount الـ static فلا تتعارض معها.
         dashboard_pages = frozenset({
+            "login",
             "dashboard", "analytics", "monitor", "models", "evaluate",
             "convert", "batch", "history", "realtime", "optimizer",
             "sessions", "training", "hf", "settings", "guide",

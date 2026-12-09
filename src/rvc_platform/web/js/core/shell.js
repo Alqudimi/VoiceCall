@@ -1,10 +1,12 @@
 /* ============================================================
-   shell.js — الهيكل المشترك لكل الصفحات (MPA)
+   shell.js — الهيكل المشترك لكل الصفحات (MPA) — نمط Atelier
    ------------------------------------------------------------
-   - بناء الشريط الجانبي والشريط العلوي والتذييل في كل صفحة
-   - شرائط الحالة الحية (اتصال/محرك/بث/رمز) عبر SSE + استقصاء
-   - لوحة الأوامر Ctrl+K + اختصارات عامة (؟ / Alt+أسهم)
-   - تبديل الثيم واللغة
+   - TopNavBar sticky (قائمة جوال + بحث + هوية) + عمود تنقل
+     جانبي مرآوي RTL/LTR + درج منزلق للجوال
+   - CTA تسجيل مباشر (مرجان — عنصر التوقيع) في العمود
+   - شريط حالة النظام تحت العلوي (محرك/بث/توكن/إصدار)
+   - لوحة أوامر Ctrl+K + اختصارات عامة (؟ / Alt+أسهم)
+   - تبديل الثيم (فاتح افتراضي) واللغة
    initShell() تُستدعى أول شيء في كل صفحة وتعيد جذر الصفحة.
    ============================================================ */
 
@@ -45,6 +47,9 @@ export const PAGES = [
 
 const pageOf = (id) => PAGES.find((p) => p.id === id) || PAGES[0];
 
+const BRAND_AR = "VoiceCall Audio Atelier";
+const BRAND_EN = "VoiceCall Audio Atelier";
+
 /* ------------------------------ الشعار ------------------------------ */
 
 function brandMarkSvg(size = 22) {
@@ -61,13 +66,12 @@ function brandMarkSvg(size = 22) {
 export function initShell() {
   const pageId = document.body.dataset.page || "dashboard";
   const page = pageOf(pageId);
-  const isAr = lang() === "ar";
 
-  /* عنوان الصفحة */
-  document.title = `${S(page.ar, page.en)} · ${S("استوديو الصوت العراقي", "Iraqi Voice Studio")}`;
+  document.title = `${S(page.ar, page.en)} · ${BRAND_AR}`;
 
-  buildSidebar(pageId, isAr);
-  buildTopbar(page, isAr);
+  buildSidebar(pageId);
+  buildTopbar(page);
+  buildStateStrip();
   buildFooter();
 
   startStatusLoop();
@@ -76,24 +80,34 @@ export function initShell() {
   return qs("#page");
 }
 
-/* ------------------------------ الشريط الجانبي ------------------------------ */
+/* ------------------------------ العمود الجانبي المرآوي ------------------------------ */
 
-function buildSidebar(pageId, isAr) {
+function buildSidebar(pageId) {
   const sidebar = qs("#sidebar");
   if (!sidebar) return;
 
+  /* رأس العمود — الشعار */
   sidebar.append(
     el("div", { class: "sidebar-head" }, [
       el("a", { class: "brand", href: "/dashboard" }, [
         brandMarkSvg(),
         el("div", { class: "brand-text" }, [
-          el("span", { class: "brand-title" }, [S("استوديو الصوت العراقي", "Iraqi Voice Studio")]),
-          el("span", { class: "brand-sub latin" }, ["RVC v2 · " + S("لوحة التحكم", "Control Panel")]),
+          el("span", { class: "brand-title" }, [BRAND_AR]),
+          el("span", { class: "brand-sub" }, [S("لوحة تحكم الصوت", "Audio Control Panel")]),
         ]),
       ]),
     ]),
   );
 
+  /* CTA التسجيل المباشر — مرجان (عنصر التوقيع) */
+  const cta = el("button", { class: "nav-cta", type: "button" }, [
+    el("span", { class: "pulse-dot" }),
+    el("span", {}, [S("تسجيل مباشر", "Record")]),
+  ]);
+  cta.addEventListener("click", () => { location.href = "/realtime"; });
+  sidebar.append(cta);
+
+  /* مجموعات التنقل */
   const nav = el("div", { class: "sidebar-nav" });
   GROUPS.forEach((group, gi) => {
     const items = PAGES.filter((p) => p.group === gi);
@@ -106,8 +120,9 @@ function buildSidebar(pageId, isAr) {
         class: `nav-link${item.id === pageId ? " active" : ""}`,
         href: `/${item.id}`,
         "aria-current": item.id === pageId ? "page" : null,
+        title: S(item.ar, item.en),
       }, [
-        el("span", { class: "nav-ico" }, [icon(item.ico, 19)]),
+        el("span", { class: "nav-ico" }, [icon(item.ico, 20)]),
         el("span", { class: "nav-label" }, [S(item.ar, item.en)]),
       ]));
     }
@@ -115,59 +130,73 @@ function buildSidebar(pageId, isAr) {
   });
   sidebar.append(nav);
 
+  /* ذيل العمود — المساعدة + الإصدار */
   sidebar.append(
     el("div", { class: "sidebar-foot" }, [
-      el("span", { id: "sb-version", class: "latin" }, ["—"]),
-      el("span", { class: "row tight", style: "gap:5px" }, [
-        el("span", { id: "sb-live-dot", class: "chip-dot", style: "width:7px;height:7px;border-radius:50%;background:var(--idle);display:inline-block" }),
-        el("span", { id: "sb-live-label" }, [S("البث الحي", "Live")]),
+      el("a", { class: "nav-link", href: "/guide" }, [
+        el("span", { class: "nav-ico" }, [icon("book", 20)]),
+        el("span", { class: "nav-label" }, [S("المساعدة", "Help")]),
+      ]),
+      el("div", { class: "row", style: "gap:6px;padding:8px 12px;opacity:.75" }, [
+        el("span", { id: "sb-version", class: "latin small" }, ["—"]),
       ]),
     ]),
   );
 }
 
-/* ------------------------------ الشريط العلوي ------------------------------ */
+/* ------------------------------ الشريط العلوي (TopNavBar) ------------------------------ */
 
-function buildTopbar(page, isAr) {
+function buildTopbar(page) {
   const topbar = qs("#topbar");
   if (!topbar) return;
 
-  /* زر القائمة للجوال */
-  const burger = el("button", { class: "icon-btn", id: "sidebar-toggle", type: "button", "aria-label": S("القائمة", "Menu") });
-  burger.append(icon("menu", 19));
+  /* بدء السطر: قائمة الجوال + بحث + هوية */
+  const lead = el("div", { class: "row", style: "gap:12px;min-width:0" });
+
+  const burger = el("button", {
+    class: "menu-btn", id: "sidebar-toggle", type: "button",
+    "aria-label": S("التنقل", "Navigation"), "aria-expanded": "false",
+  });
+  burger.append(icon("menu", 22));
   burger.addEventListener("click", () => {
     const sb = qs("#sidebar");
     const bd = qs("#sidebar-backdrop");
-    sb?.classList.toggle("open");
-    bd?.classList.toggle("show");
+    const open = sb?.classList.toggle("open");
+    bd?.classList.toggle("show", open);
+    burger.setAttribute("aria-expanded", String(Boolean(open)));
   });
+  lead.append(burger);
 
-  topbar.append(
-    burger,
-    el("div", { class: "topbar-title" }, [
-      el("h1", {}, [S(page.ar, page.en)]),
-      el("span", { class: "crumb" }, [S(GROUPS[page.group].ar, GROUPS[page.group].en)]),
-    ]),
-  );
+  /* بحث في الصفحات */
+  const search = el("div", { class: "topbar-search", role: "search" }, [
+    (() => { const s = el("span"); s.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.5-4.5"/></svg>`; s.style.display = "inline-flex"; return s; })(),
+    el("input", { type: "search", placeholder: S("ابحث في الصفحات…", "Search pages…"), "aria-label": S("بحث", "Search"), id: "topbar-search-input" }),
+  ]);
+  search.querySelector("input").addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter") return;
+    const q = ev.target.value.trim().toLowerCase();
+    if (!q) return;
+    const hit = PAGES.find((p) => (p.ar + " " + p.en + " " + p.id).toLowerCase().includes(q));
+    if (hit) location.href = `/${hit.id}`;
+    else toast(S("لا توجد صفحة مطابقة", "No matching page"), "warn");
+  });
+  lead.append(search);
 
+  /* هوية المنتج (تظهر في الشاشات المتوسطة+) */
+  lead.append(el("span", { class: "topbar-title", style: "display:none" }, [BRAND_EN]));
+
+  topbar.append(lead);
+
+  /* نهاية السطر: إجراءات */
   const actions = el("div", { class: "topbar-actions" });
 
-  /* شرائط الحالة */
-  actions.append(el("div", { class: "chips" }, [
-    el("span", { class: "chip", id: "chip-conn", "data-state": "unknown", title: S("حالة الاتصال بالخادم", "Server connection") },
-      [el("span", { class: "chip-dot" }), el("span", { class: "chip-label" }, [S("الاتصال", "Conn")])]),
-    el("span", { class: "chip", id: "chip-engine", "data-state": "unknown", title: S("حالة محرك التحويل", "Engine status") },
-      [el("span", { class: "chip-dot" }), el("span", { class: "chip-label" }, [S("المحرك", "Engine")])]),
-    el("span", { class: "chip", id: "chip-sse", "data-state": "unknown", title: S("حالة البث الحي للتحديثات", "Live updates stream") },
-      [el("span", { class: "chip-dot" }), el("span", { class: "chip-label" }, [S("البث", "Live")])]),
-    el("a", { class: "chip", id: "chip-token", href: "/settings", "data-state": "unknown", title: S("إدارة رمز المصادقة", "Auth token") },
-      [el("span", { class: "chip-dot" }), el("span", { class: "chip-label" }, [S("الرمز", "Token")])]),
-  ]));
-
-  /* لوحة الأوامر */
-  const palBtn = el("button", { class: "palette-btn", type: "button", title: "Ctrl+K" }, [
-    (() => { const i = el("span"); i.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.5-4.5"/></svg>`; return i; })(),
-    el("span", { class: "palette-label" }, [S("بحث سريع…", "Quick search…")]),
+  /* لوحة الأوامر Ctrl+K */
+  const palBtn = el("button", {
+    class: "btn outline sm", type: "button", title: "Ctrl+K",
+    style: "min-height:40px",
+  }, [
+    (() => { const i = el("span"); i.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7.5"/><path d="m21 21-4.5-4.5"/></svg>`; i.style.display = "inline-flex"; return i; })(),
+    el("span", {}, [S("بحث سريع…", "Quick search…")]),
     el("kbd", {}, ["Ctrl K"]),
   ]);
   palBtn.addEventListener("click", openPalette);
@@ -175,25 +204,25 @@ function buildTopbar(page, isAr) {
 
   /* تبديل اللغة */
   const langBtn = el("button", {
-    class: "icon-btn lang-btn", type: "button",
-    title: isAr ? "Switch to English" : "التبديل إلى العربية",
-  }, [isAr ? "EN" : "ع"]);
-  langBtn.addEventListener("click", () => setLang(isAr ? "en" : "ar"));
+    class: "btn outline sm", type: "button",
+    title: lang() === "ar" ? "Switch to English" : "التبديل إلى العربية",
+    style: "min-height:40px",
+  }, [icon("globe", 16), lang() === "ar" ? "EN / عربي" : "ع / English"]);
+  langBtn.addEventListener("click", () => setLang(lang() === "ar" ? "en" : "ar"));
   actions.append(langBtn);
 
-  /* تبديل الثيم */
+  /* تبديل الثيم — فاتح افتراضي */
   const themeBtn = el("button", { class: "icon-btn", id: "theme-toggle", type: "button", title: S("تبديل الثيم", "Toggle theme") });
-  themeBtn.append(icon(getTheme() === "dark" ? "moon" : "sun", 17));
+  themeBtn.append(icon(getTheme() === "dark" ? "moon" : "sun", 18));
   themeBtn.addEventListener("click", () => {
     const next = toggleTheme();
-    const btn = qs("#theme-toggle");
-    if (btn) { btn.innerHTML = ""; btn.append(icon(next === "dark" ? "moon" : "sun", 17)); }
+    themeBtn.replaceChildren(icon(next === "dark" ? "moon" : "sun", 18));
   });
   actions.append(themeBtn);
 
   topbar.append(actions);
 
-  /* خلفية الشريط الجانبي للجوال */
+  /* خلفية الدرج للجوال */
   if (!qs("#sidebar-backdrop")) {
     const bd = el("div", { class: "sidebar-backdrop", id: "sidebar-backdrop" });
     bd.addEventListener("click", () => {
@@ -204,6 +233,43 @@ function buildTopbar(page, isAr) {
   }
 }
 
+/* ------------------------------ شريط حالة النظام ------------------------------ */
+
+function buildStateStrip() {
+  const main = qs(".main") || document.body;
+  const pageEl = qs("#page");
+  if (!pageEl) return;
+
+  const strip = el("div", { class: "state-strip", role: "status", "aria-live": "polite" }, [
+    el("div", { class: "state-strip-chips" }, [
+      el("span", { class: "state-chip ok", id: "chip-conn" }, [
+        el("span", { class: "dot" }), el("span", { class: "sc-label" }, [S("متصل", "Online")]),
+      ]),
+      el("span", { class: "state-sep" }, ["|"]),
+      el("span", { class: "state-chip info", id: "chip-engine" }, [
+        el("span", { class: "dot" }), el("span", { class: "sc-label" }, [S("المحرك: —", "Engine: —")]),
+      ]),
+      el("span", { class: "state-sep", style: "display:none", "data-min": "sm" }, ["|"]),
+      el("span", { class: "state-chip", id: "chip-sse", style: "display:none", "data-min": "sm" }, [
+        el("span", { class: "dot" }), el("span", { class: "sc-label" }, [S("بث حي", "Live")]),
+      ]),
+      el("span", { class: "state-sep", style: "display:none", "data-min": "sm" }, ["|"]),
+      el("span", { class: "state-chip", id: "chip-version", style: "display:none", "data-min": "sm" }, [
+        el("span", { class: "dot" }), el("span", { class: "sc-label" }, ["v—"]),
+      ]),
+    ]),
+    el("span", { class: "small latin", id: "strip-updated", style: "white-space:nowrap" }, ["—"]),
+  ]);
+
+  pageEl.before(strip);
+  const sm = window.matchMedia("(min-width: 640px)");
+  const sync = () => {
+    for (const n of strip.querySelectorAll("[data-min]")) n.style.display = sm.matches ? "" : "none";
+  };
+  sm.addEventListener?.("change", sync);
+  sync();
+}
+
 /* ------------------------------ التذييل ------------------------------ */
 
 function buildFooter() {
@@ -211,8 +277,8 @@ function buildFooter() {
   if (!footer) return;
   footer.append(
     el("span", {}, [S(
-      "استوديو الصوت العراقي — واجهة تحكم محلية متعددة الصفحات لمنصة RVC v2.",
-      "Iraqi Voice Studio — local multi-page control panel for the RVC v2 platform.",
+      "VoiceCall Audio Atelier — واجهة تحكم محلية متعددة الصفحات لمنصة تحويل الصوت.",
+      "VoiceCall Audio Atelier — local multi-page control panel for the voice platform.",
     )]),
     el("span", { class: "latin", id: "footer-version" }, ["—"]),
   );
@@ -223,35 +289,34 @@ function buildFooter() {
 let statusTimer = null;
 
 function startStatusLoop() {
-  const renderConn = (ok) => {
-    const chip = qs("#chip-conn");
+  const setChip = (id, cls, label) => {
+    const chip = qs(`#${id}`);
     if (!chip) return;
-    chip.dataset.state = ok ? "ok" : "error";
-    chip.querySelector(".chip-label").textContent = ok ? S("متصل", "Online") : S("غير متصل", "Offline");
+    chip.className = `state-chip ${cls}`;
+    const l = chip.querySelector(".sc-label");
+    if (l) l.textContent = label;
   };
+
+  const renderConn = (ok) =>
+    setChip("chip-conn", ok ? "ok" : "bad", ok ? S("متصل بالخادم", "Server online") : S("غير متصل", "Offline"));
 
   const renderEngine = (system) => {
+    if (!system?.engine) { setChip("chip-engine", "", S("المحرك: —", "Engine: —")); return; }
+    const st = system.engine;
+    const cls = ["ready", "ok", "completed", "running"].includes(st) ? "ok"
+      : ["failed", "error", "bad"].includes(st) ? "bad"
+      : ["warn", "paused", "loading", "busy"].includes(st) ? "warn" : "info";
     const chip = qs("#chip-engine");
-    if (!chip) return;
-    if (!system) { chip.dataset.state = "error"; chip.querySelector(".chip-label").textContent = S("المحرك: —", "Engine: —"); return; }
-    chip.dataset.state = system.engine || "unknown";
-    chip.title = system.engine_message || "";
-    chip.querySelector(".chip-label").textContent =
-      `${S("المحرك", "Engine")}: ${ENGINE_LABELS[system.engine] || system.engine || "—"}`;
-  };
-
-  const renderToken = () => {
-    const chip = qs("#chip-token");
-    if (!chip) return;
-    const has = Boolean(getToken());
-    chip.dataset.state = has ? "ok" : "warn";
-    chip.querySelector(".chip-label").textContent = has ? S("الرمز: محفوظ", "Token: set") : S("الرمز: غير محدد", "Token: none");
+    if (chip) chip.title = system.engine_message || "";
+    setChip("chip-engine", cls, `${S("المحرك", "Engine")}: ${ENGINE_LABELS[st] || st}`);
   };
 
   const renderVersion = (system) => {
     const v = system?.app_version ? `v${system.app_version}` : "—";
     const f = qs("#footer-version"); if (f) f.textContent = v;
     const s = qs("#sb-version"); if (s) s.textContent = v;
+    const stripV = qs("#chip-version .sc-label, #chip-version");
+    if (stripV) stripV.textContent = v;
   };
 
   let sseUp = false;
@@ -262,6 +327,8 @@ function startStatusLoop() {
       renderConn(true);
       renderEngine(system);
       renderVersion(system);
+      const upd = qs("#strip-updated");
+      if (upd && system?.timestamp) upd.textContent = fmtRelative(system.timestamp);
       bus.emit("system", system);
     } catch {
       renderConn(false);
@@ -272,19 +339,10 @@ function startStatusLoop() {
 
   const offSse = bus.on("sse", (state) => {
     sseUp = Boolean(state?.connected);
-    const chip = qs("#chip-sse");
-    if (chip) {
-      chip.dataset.state = sseUp ? "ok" : "warn";
-      chip.querySelector(".chip-label").textContent = sseUp ? S("بث حي", "Live") : S("بث متوقف", "Polling");
-    }
-    const dot = qs("#sb-live-dot");
-    const lbl = qs("#sb-live-label");
-    if (dot) dot.style.background = sseUp ? "var(--ok)" : "var(--warn)";
-    if (lbl) lbl.textContent = sseUp ? S("بث حي", "Live") : S("استقصاء", "Polling");
+    setChip("chip-sse", sseUp ? "ok" : "warn", sseUp ? S("بث حي", "Live") : S("استقصاء", "Polling"));
   });
 
-  bus.on("token", renderToken);
-  renderToken();
+  bus.on("token", () => refresh());
 
   openEvents();
   refresh();
@@ -299,7 +357,6 @@ function startStatusLoop() {
     if (document.visibilityState === "visible") refresh();
   });
 
-  /* تنظيف عند مغادرة الصفحة */
   window.addEventListener("pagehide", () => {
     clearInterval(statusTimer);
     offSse();
@@ -335,12 +392,17 @@ function openPalette() {
       },
     },
     {
-      label: S("مسح رمز المصادقة", "Clear auth token"), hint: S("أمان", "Security"), ico: "key",
+      label: S("مسح رمز المصادقة (للوصول الخارجي)", "Clear external auth token"), hint: S("أمان", "Security"), ico: "key",
       run: () => { clearToken(); toast(S("تم مسح الرمز", "Token cleared"), "ok"); },
     },
     {
-      label: S("تبديل الثيم (داكن/فاتح)", "Toggle theme (dark/light)"), hint: S("مظهر", "Appearance"), ico: "sun",
-      run: () => { const next = toggleTheme(); toast(S(`الثيم الآن: ${next === "dark" ? "داكن" : "فاتح"}`, `Theme: ${next}`), "info"); const btn = qs("#theme-toggle"); if (btn) { btn.innerHTML = ""; btn.append(icon(next === "dark" ? "moon" : "sun", 17)); } },
+      label: S("تبديل الثيم (فاتح/داكن)", "Toggle theme (light/dark)"), hint: S("مظهر", "Appearance"), ico: "sun",
+      run: () => {
+        const next = toggleTheme();
+        toast(S(`الثيم الآن: ${next === "dark" ? "داكن" : "فاتح"}`, `Theme: ${next}`), "info");
+        const btn = qs("#theme-toggle");
+        if (btn) btn.replaceChildren(icon(next === "dark" ? "moon" : "sun", 18));
+      },
     },
     {
       label: S("تبديل اللغة (عربي/English)", "Toggle language (Arabic/English)"), hint: S("لغة", "Language"), ico: "globe",
@@ -365,8 +427,8 @@ function openPalette() {
       return;
     }
     filtered.forEach((action, i) => {
-      const item = el("div", { class: `palette-item${i === activeIdx ? " active" : ""}`, role: "option" }, [
-        icon(action.ico, 17),
+      const item = el("div", { class: `palette-item${i === activeIdx ? " sel" : ""}`, role: "option" }, [
+        icon(action.ico, 18),
         el("span", {}, [action.label]),
         el("span", { class: "pi-hint" }, [action.hint]),
       ]);

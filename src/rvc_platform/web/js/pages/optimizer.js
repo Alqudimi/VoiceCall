@@ -436,7 +436,7 @@ function buildInputsBody() {
   ]);
   body.append(el("div", { class: "field" }, [
     el("label", { for: "opt-model" }, [S("نموذج RVC v2", "RVC v2 model")]),
-    el("div", { class: "row", style: "flex-wrap:nowrap" }, [ui.model, ui.loadModel]),
+    el("div", { class: "row", style: "flex-wrap:wrap" }, [ui.model, ui.loadModel]),
     el("span", { class: "hint" }, [
       S(
         "يُحمَّل النموذج (PTH + فهرس INDEX) في المحرك نفسه المستخدم للتحويل والتحسين.",

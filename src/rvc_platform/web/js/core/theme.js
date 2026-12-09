@@ -1,5 +1,6 @@
 /* ============================================================
-   theme.js — إدارة الثيم الداكن/الفاتح
+   theme.js — إدارة الثيم الفاتح/الداكن (Atelier)
+   الافتراضي الآن: الفاتح الورقي. الداكن اختياري.
    ============================================================ */
 
 const THEME_KEY = "ivs_theme";
@@ -9,13 +10,13 @@ export function getTheme() {
     const v = localStorage.getItem(THEME_KEY);
     if (v === "light" || v === "dark") return v;
   } catch { /* ignore */ }
-  return "dark";
+  return "light";
 }
 
 export function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", theme === "light" ? "#eef1f8" : "#070b15");
+  if (meta) meta.setAttribute("content", theme === "light" ? "#fbf9f4" : "#1b1c19");
 }
 
 export function setTheme(theme) {

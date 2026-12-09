@@ -14,17 +14,18 @@ import { S } from "./i18n.js";
 import { el, clear } from "./dom.js";
 
 export const PALETTE = {
-  blue: "var(--chart-blue)",
-  amber: "var(--chart-amber)",
-  emerald: "var(--chart-emerald)",
-  rose: "var(--chart-rose)",
-  cyan: "var(--chart-cyan)",
-  violet: "var(--chart-violet)",
-  slate: "var(--chart-slate)",
-  teal: "var(--chart-teal)",
+  blue: "var(--chart-1)",
+  amber: "var(--chart-3)",
+  emerald: "var(--chart-2)",
+  rose: "var(--chart-8)",
+  cyan: "var(--chart-5)",
+  violet: "var(--chart-4)",
+  slate: "var(--chart-6)",
+  teal: "var(--chart-2)",
 };
 
-export const SERIES_COLORS = ["#5aa2e8", "#e8b34c", "#3ecf8e", "#e8637d", "#39c5cf", "#a882e8", "#8496bd", "#4fd1b0"];
+/* لوحة Atelier التحريرية — أزرق فوقبنفسجي، أخضر بحري، مرجان */
+export const SERIES_COLORS = ["#3155f5", "#005a52", "#fd7458", "#0038dc", "#5fdaca", "#747687", "#17233b", "#ffb4a5"];
 
 const NS = "http://www.w3.org/2000/svg";
 const PADDING = { top: 16, right: 16, bottom: 30, left: 48 };

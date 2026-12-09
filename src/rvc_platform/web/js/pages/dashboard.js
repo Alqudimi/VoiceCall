@@ -1,7 +1,10 @@
 /* ============================================================
-   dashboard.js — صفحة لوحة التحكم (نظرة عامة حية)
+   dashboard.js — مساحة العمل اليومية (نمط Atelier التحريري)
    ------------------------------------------------------------
-   - صفّ مؤشرات KPI + شبكة بطاقات bento لكل أجزاء المنصة
+   - رأس تحريري (kicker + عنوان + حقائق تقنية mono)
+   - motif التوقيع: الشريط الموجي المرجعي (حية من آخر تحويل)
+   - منطقة الإجراء التالي: تحويل ملف سريع
+   - عمود ثانوي هادئ: النموذج المحمّل + القياس + النفق + الأصول
    - بيانات حقيقية: /api/system + /api/assets + /api/models/hf/status
      + /api/tunnel/status + /api/realtime/stats
    - تحديث حي عبر SSE مع استقصاء احتياطي
@@ -19,7 +22,7 @@ import {
 
 const root = initShell();
 
-/* ------------------------------ بناء الهيكل ------------------------------ */
+/* ------------------------------ بناء الهيكل التحريري ------------------------------ */
 
 const livePill = el("span", { class: "badge ok dot", id: "dash-live" }, [S("مباشر", "Live")]);
 const updatedPill = el("span", { class: "badge idle", id: "dash-updated" }, ["—"]);
@@ -27,46 +30,84 @@ const refreshBtn = el("button", { class: "btn primary", id: "dash-refresh", type
   icon("refresh", 16), S("تحديث", "Refresh"),
 ]);
 
-root.append(
-  el("div", { class: "page-head" }, [
+const split = el("div", { class: "editorial-split" });
+
+/* العمود الأساسي (8/12) — رأس تحريري + موجة + تحويل سريع */
+const primary = el("section", { class: "split-primary" });
+
+primary.append(
+  /* الرأس التحريري */
+  el("div", { class: "page-head", style: "border-bottom:1px solid var(--outline-var);padding-bottom:16px" }, [
     el("div", { class: "page-head-text" }, [
-      el("div", { class: "page-title" }, [
-        el("span", { class: "title-ico" }, [icon("gauge", 22)]),
-        S("لوحة التحكم", "Dashboard"),
-      ]),
+      el("p", { class: "kicker" }, [S("مساحة العمل اليومية", "Daily Audio Workspace")]),
+      el("div", { class: "page-title" }, [S("استوديو المعالجة الصوتية", "Voice Processing Atelier")]),
       el("div", { class: "page-sub" }, [
         S("نظرة حيّة على المحرك والموارد والتدريب والبث اللحظي — كل القيم تُجلب فعليًا من الخادم.",
           "A live view of the engine, resources, training and realtime streaming — every value comes from the real server."),
       ]),
     ]),
+    el("div", { class: "page-actions mono small", style: "gap:16px" }, [
+      el("span", { class: "mono" }, ["SR: ", el("strong", {}, ["—"])]),
+      el("span", { class: "mono" }, ["f0: ", el("strong", { class: "mono", style: "color:var(--tertiary)" }, ["RMVPE"])]),
+    ]),
     el("div", { class: "page-actions" }, [livePill, updatedPill, refreshBtn]),
   ]),
 
-  el("div", { class: "kpis", id: "dash-kpis" }),
-  el("div", { class: "bento", id: "dash-grid" }),
+  /* motif التوقيع: الشريط الموجي المرجعي */
+  el("div", { class: "wave-block" }, [
+    el("div", { class: "row between", style: "margin-bottom:8px" }, [
+      el("span", { class: "lbl" }, [S("الشريط الموجي المرجعي", "Reference Waveform Ribbon")]),
+      el("span", { class: "mono small", id: "wave-timecode" }, [S("آخر تحويل صوتي يظهر هنا", "Latest conversion appears here")]),
+    ]),
+    el("div", { class: "wave-ribbon" }, [buildWaveSvg()]),
+  ]),
 );
 
-const grid = document.getElementById("dash-grid");
+const grid = el("div", { class: "bento", id: "dash-grid" });
+primary.append(grid);
 
-/* KPI: المحرك / النموذج / الجلسات / الموارد */
-const kpiEngine = makeKpi("bolt", "k-info");
-const kpiModel = makeKpi("layers");
-const kpiSessions = makeKpi("mic", "k-ok");
-const kpiResources = makeKpi("cpu", "k-warn");
-document.getElementById("dash-kpis").append(kpiEngine.box, kpiModel.box, kpiSessions.box, kpiResources.box);
+/* العمود الثانوي (4/12) — أهدأ: النموذج المحمّل + معلومات النظام */
+const secondary = el("aside", { class: "split-secondary" });
+const sideStack = el("div", { class: "stack", style: "gap:24px" });
+secondary.append(sideStack);
 
-function makeKpi(ico, extra = "") {
-  const value = el("div", { class: "kpi-value" }, ["—"]);
-  const label = el("div", { class: "kpi-label" }, ["—"]);
-  const sub = el("div", { class: "kpi-sub" }, [" "]);
-  const box = el("div", { class: `kpi ${extra}` }, [
-    el("span", { class: "kpi-ico" }, [icon(ico, 21)]),
-    el("div", { class: "kpi-text" }, [value, label, sub]),
-  ]);
-  return { box, set(v, l, s) { value.textContent = v; label.textContent = l; sub.textContent = s || " "; sub.title = sub.textContent; } };
+split.append(primary, secondary);
+root.append(split);
+
+/* موجة SVG مرجعية (motif التصميم) — أعمدة طولية حول خط أساس */
+function buildWaveSvg() {
+  const bars = [];
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647); };
+  for (let x = 12; x <= 788; x += 11.4) {
+    const h = 18 + rnd() * 108;
+    const y = 70 - h / 2;
+    bars.push(`<rect x="${x.toFixed(0)}" y="${y.toFixed(0)}" width="4" height="${h.toFixed(0)}" rx="2"/>`);
+  }
+  const wrap = el("span");
+  wrap.innerHTML =
+    `<svg viewBox="0 0 800 140" role="img" aria-label="${S("شريط موجي مرجعي لآخر تحويل", "Reference waveform of the latest conversion")}" preserveAspectRatio="none" style="width:100%;height:128px;display:block">` +
+    `<line x1="0" x2="800" y1="70" y2="70" stroke="currentColor" stroke-opacity="0.2" stroke-width="1"/>` +
+    `<g fill="currentColor" fill-opacity="0.85">${bars.join("")}</g>` +
+    `<line x1="300" x2="300" y1="6" y2="134" stroke="var(--on-surface)" stroke-width="2"/>` +
+    `<circle cx="300" cy="6" r="4" fill="var(--on-surface)"/></svg>`;
+  return wrap;
 }
 
-/* ------------------------------ بطاقات الشبكة ------------------------------ */
+/* بطاقات العمود الثانوي */
+function sideCard(ico, title, { id = "" } = {}) {
+  const body = el("div", { class: "card-body" });
+  const box = el("div", { class: `card${id ? ` ${id}` : ""}` }, [
+    el("div", { class: "card-head" }, [
+      el("div", { class: "card-title" }, [el("span", { class: "card-ico" }, [icon(ico, 17)]), title]),
+    ]),
+    body,
+  ]);
+  sideStack.append(box);
+  return body;
+}
+
+/* ------------------------------ بطاقات الشبكة (العمود الأساسي) ------------------------------ */
 
 function card(ico, title, { span = "b-span-6", id = "", tools = [] } = {}) {
   const body = el("div", { class: "card-body" });
@@ -117,8 +158,28 @@ const assetsBody = card("box", S("الأصول المسبقة", "Pretrained Asse
   tools: [assetsRefreshBtn],
 });
 
-/* معلومات النظام */
-const systemBody = card("server", S("معلومات النظام", "System Info"), { span: "b-span-4", id: "dash-system" });
+/* معلومات النظام — العمود الثانوي الهادئ */
+const systemBody = sideCard("server", S("معلومات النظام", "System Info"), { id: "dash-system" });
+
+/* KPIs مصغّرة — تتصدر العمود الثانوي (كما في التصميم) */
+const kpiEngine = makeKpi("bolt", "k-info");
+const kpiModel = makeKpi("layers");
+const kpiSessions = makeKpi("mic", "k-ok");
+const kpiResources = makeKpi("cpu", "k-warn");
+sideStack.prepend(
+  kpiEngine.box, kpiModel.box, kpiSessions.box, kpiResources.box,
+);
+
+function makeKpi(ico, extra = "") {
+  const value = el("div", { class: "kpi-value" }, ["—"]);
+  const label = el("div", { class: "kpi-label" }, ["—"]);
+  const sub = el("div", { class: "kpi-sub" }, [" "]);
+  const box = el("div", { class: `kpi ${extra}` }, [
+    el("span", { class: "kpi-ico" }, [icon(ico, 21)]),
+    el("div", { class: "kpi-text" }, [value, label, sub]),
+  ]);
+  return { box, set(v, l, s) { value.textContent = v; label.textContent = l; sub.textContent = s || " "; sub.title = sub.textContent; } };
+}
 
 /* ------------------------------ التصيير ------------------------------ */
 

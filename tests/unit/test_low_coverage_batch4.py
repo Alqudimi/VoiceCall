@@ -16,18 +16,30 @@ import soundfile as sf
 # --------------------------------------------------------------------------- #
 # security/auth.py
 # --------------------------------------------------------------------------- #
+
+
+def _mk_auth(enabled):
+    from pathlib import Path
+    import tempfile
+    from rvc_platform.infrastructure.security.auth import SessionAuth, TokenAuth, UserStore
+    d = Path(tempfile.mkdtemp())
+    return TokenAuth("secret", enabled=enabled,
+                     sessions=SessionAuth("k"), users=UserStore(d / "u.json"))
+
+
 class TestAuth:
+
     def test_disabled_token_accepts_everything(self):
         from rvc_platform.infrastructure.security.auth import TokenAuth
 
-        auth = TokenAuth("secret", enabled=False)
+        auth = _mk_auth(False)
         assert auth.check_header(None) is True
         assert auth.check_header("Bearer wrong") is True
 
     def test_enabled_token_check_header(self):
         from rvc_platform.infrastructure.security.auth import TokenAuth
 
-        auth = TokenAuth("secret", enabled=True)
+        auth = _mk_auth(True)
         assert auth.check_header("Bearer secret") is True
         assert auth.check_header("Bearer  secret ") is True
         assert auth.check_header("Bearer wrong") is False
@@ -40,14 +52,14 @@ class TestAuth:
 
         from rvc_platform.infrastructure.security.auth import TokenAuth
 
-        auth = TokenAuth("secret", enabled=False)
+        auth = _mk_auth(False)
         # disabled -> never raises even with no request headers
         class FakeRequest:
             headers: dict = {}
 
         auth.guard_http(FakeRequest())  # type: ignore[arg-type]
 
-        auth_on = TokenAuth("secret", enabled=True)
+        auth_on = _mk_auth(True)
         with pytest.raises(HTTPException) as ei:
             auth_on.guard_http(FakeRequest())  # type: ignore[arg-type]
         assert ei.value.status_code == 401
@@ -69,10 +81,10 @@ class TestAuth:
             async def close(self, code, reason):
                 self.closed = (code, reason)
 
-        auth = TokenAuth("secret", enabled=False)
+        auth = _mk_auth(False)
         assert await auth.guard_ws(FakeWS({})) is True
 
-        auth_on = TokenAuth("secret", enabled=True)
+        auth_on = _mk_auth(True)
         ok = FakeWS({"Authorization": "Bearer secret"})
         assert await auth_on.guard_ws(ok) is True
         bad = FakeWS({"Authorization": "Bearer nope"})

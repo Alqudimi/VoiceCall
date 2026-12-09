@@ -1,153 +1,198 @@
 /* ============================================================
-   tokens.css — نظام رموز التصميم (Design Tokens)
+   tokens.css — Atelier Design System (VoiceCall Audio Atelier)
    ------------------------------------------------------------
-   استوديو الصوت العراقي v3 — لوحة تحكم متعددة الصفحات
-   ثيمان: داكن (افتراضي) + فاتح، عبر [data-theme]
-   كل الألوان والمسافات والظلال والخطوط تُعرَّف هنا فقط.
+   نظام "المشغل المُصقَل": ورق فاتح #FBF9F4، حبر كحلي،
+   أزرق فوقبنفسجي للإجراءات، مرجان للتسجيل/الحذر فقط،
+   أخضر بحري للصحة. خطوط Sora للعناوين، DM Sans للنص،
+   Public Sans للتسميات، IBM Plex Mono للأرقام التقنية.
+   خطوط Google Fonts تُحمَّل في HTML (بديل محلي عند غياب الشبكة).
    ============================================================ */
 
+/* ---------- الخطوط ---------- */
 :root {
-  /* ---------- الثيم الداكن (افتراضي) ---------- */
-  --bg-0: #070b15;            /* خلفية التطبيق */
-  --bg-1: #0b1120;            /* الشريط الجانبي */
-  --bg-2: #101830;            /* البطاقات */
-  --bg-3: #16203c;            /* عناصر مرتفعة / hover */
-  --bg-4: #1c2949;            /* أعمق طبقة */
-  --bg-inset: #0a0f1e;        /* حُفر (مثل log-viewer) */
-
-  --glass: rgba(16, 24, 48, 0.72);
-  --glass-strong: rgba(11, 17, 32, 0.88);
-
-  --border-1: rgba(148, 163, 200, 0.13);
-  --border-2: rgba(148, 163, 200, 0.22);
-
-  --text-1: #e9eefb;          /* نص أساسي */
-  --text-2: #b7c2dc;          /* نص ثانوي */
-  --text-3: #8491ad;          /* نص خافت */
-  --text-inv: #ffffff;
-
-  /* الهوية — تدرج بنفسجي/أزرق */
-  --brand-1: #6366f1;         /* indigo */
-  --brand-2: #8b5cf6;         /* violet */
-  --brand-3: #22d3ee;         /* cyan (لمسات) */
-  --brand-grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-  --brand-soft: rgba(99, 102, 241, 0.16);
-  --brand-glow: rgba(99, 102, 241, 0.35);
-
-  /* ألوان الحالة */
-  --ok: #34d399;
-  --ok-soft: rgba(52, 211, 153, 0.14);
-  --warn: #fbbf24;
-  --warn-soft: rgba(251, 191, 36, 0.14);
-  --bad: #f87171;
-  --bad-soft: rgba(248, 113, 113, 0.14);
-  --info: #60a5fa;
-  --info-soft: rgba(96, 165, 250, 0.14);
-  --idle: #94a3b8;
-  --idle-soft: rgba(148, 163, 184, 0.14);
-
-  /* لوحة الرسوم البيانية */
-  --chart-blue: #5aa2e8;
-  --chart-amber: #e8b34c;
-  --chart-emerald: #3ecf8e;
-  --chart-rose: #e8637d;
-  --chart-cyan: #39c5cf;
-  --chart-violet: #a882e8;
-  --chart-slate: #8496bd;
-  --chart-teal: #4fd1b0;
-
-  --shadow-1: 0 1px 2px rgba(2, 6, 18, 0.35);
-  --shadow-2: 0 8px 24px -6px rgba(2, 6, 18, 0.55);
-  --shadow-3: 0 18px 48px -12px rgba(2, 6, 18, 0.65);
-
-  --focus-ring: 0 0 0 3px rgba(99, 102, 241, 0.35);
-
-  /* ---------- الخطوط ---------- */
-  --font-sans: "Segoe UI", "Noto Sans Arabic", system-ui, -apple-system,
-    "Helvetica Neue", Tahoma, Arial, sans-serif;
-  --font-mono: "Cascadia Code", "JetBrains Mono", "Fira Code", Consolas,
-    "SF Mono", Menlo, monospace;
-
-  /* ---------- المقاسات ---------- */
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 16px;
-  --r-xl: 22px;
-  --r-full: 999px;
-
-  --sp-1: 4px;
-  --sp-2: 8px;
-  --sp-3: 12px;
-  --sp-4: 16px;
-  --sp-5: 20px;
-  --sp-6: 24px;
-  --sp-8: 32px;
-  --sp-10: 40px;
-
-  --sidebar-w: 264px;
-  --topbar-h: 60px;
-
-  --fs-xs: 11.5px;
-  --fs-sm: 12.5px;
-  --fs-md: 13.5px;
-  --fs-lg: 15px;
-  --fs-xl: 18px;
-  --fs-2xl: 23px;
-
-  --tr-fast: 0.14s cubic-bezier(0.33, 1, 0.68, 1);
-  --tr-med: 0.28s cubic-bezier(0.33, 1, 0.68, 1);
+  --font-display: "Sora", "Noto Sans Arabic", system-ui, sans-serif;
+  --font-body: "DM Sans", "Noto Sans Arabic", system-ui, sans-serif;
+  --font-label: "Public Sans", "Noto Sans Arabic", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Code", Consolas, monospace;
 }
 
-/* ---------- الثيم الفاتح ---------- */
+/* ---------- الثيم الفاتح (الافتراضي — Atelier) ---------- */
+:root,
 [data-theme="light"] {
-  --bg-0: #eef1f8;
-  --bg-1: #ffffff;
-  --bg-2: #ffffff;
-  --bg-3: #f2f5fb;
-  --bg-4: #e8ecf6;
-  --bg-inset: #f6f8fc;
+  --surface: #fbf9f4;            /* الورق الأساسي */
+  --surface-dim: #dcdad5;
+  --surface-low: #f5f3ee;         /* الأشرطة والأعمدة الثانوية */
+  --surface-c: #f0eee9;           /* الحاويات */
+  --surface-c-low: #f5f3ee;
+  --surface-c-high: #eae8e3;      /* hover */
+  --surface-c-highest: #e4e2dd;
+  --surface-c-lowest: #ffffff;    /* البطاقات المرفوعة (أبيض) */
+  --paper: #ffffff;
 
-  --glass: rgba(255, 255, 255, 0.78);
-  --glass-strong: rgba(255, 255, 255, 0.92);
+  --on-surface: #1b1c19;         /* الحبر الأساسي */
+  --on-surface-var: #444656;      /* حبر ثانوي */
+  --ink-navy: #17233b;
 
-  --border-1: rgba(23, 37, 66, 0.10);
-  --border-2: rgba(23, 37, 66, 0.16);
+  --outline: #747687;
+  --outline-var: #c4c5d8;         /* الخطوط الرقيقة بين البطاقات */
 
-  --text-1: #1b2540;
-  --text-2: #45536f;
-  --text-3: #6d7a94;
-  --text-inv: #ffffff;
+  --primary: #0038dc;             /* أزرق عميق — نص على الفاتح */
+  --primary-strong: #0031c5;
+  --primary-container: #3155f5;   /* الأزرق فوقبنفسجي — الأزرار */
+  --on-primary-container: #e4e6ff;
+  --primary-fixed: #dee1ff;
+  --primary-fixed-dim: #bac3ff;
+  --on-primary-fixed: #001159;
+  --inverse-primary: #bac3ff;
 
-  --brand-1: #4f6df5;
-  --brand-2: #7c4ef0;
-  --brand-3: #0891b2;
-  --brand-grad: linear-gradient(135deg, #4f6df5 0%, #7c4ef0 100%);
-  --brand-soft: rgba(79, 109, 245, 0.10);
-  --brand-glow: rgba(79, 109, 245, 0.25);
+  --secondary: #a93721;           /* مرجان غامق — تسجيل/تدميري (نص) */
+  --secondary-container: #fd7458;
+  --on-secondary-container: #6d0e00;
+  --secondary-fixed: #ffdad3;
+  --secondary-fixed-dim: #ffb4a5;
+  --on-secondary-fixed: #3e0500;
 
-  --ok: #059669;
-  --ok-soft: rgba(5, 150, 105, 0.10);
-  --warn: #b45309;
-  --warn-soft: rgba(180, 83, 9, 0.10);
-  --bad: #dc2626;
-  --bad-soft: rgba(220, 38, 38, 0.10);
-  --info: #2563eb;
-  --info-soft: rgba(37, 99, 235, 0.10);
-  --idle: #64748b;
-  --idle-soft: rgba(100, 116, 139, 0.12);
+  --tertiary: #005a52;            /* أخضر بحري — صحة (نص) */
+  --tertiary-container: #00756b;
+  --on-tertiary-container: #83fcec;
+  --tertiary-fixed: #7ef6e6;
+  --tertiary-fixed-dim: #5fdaca;
+  --on-tertiary-fixed: #00201c;
 
-  --chart-blue: #3b82f6;
-  --chart-amber: #d97706;
-  --chart-emerald: #059669;
-  --chart-rose: #e11d48;
-  --chart-cyan: #0891b2;
-  --chart-violet: #7c3aed;
-  --chart-slate: #64748b;
-  --chart-teal: #0d9488;
+  --error: #ba1a1a;
+  --error-container: #ffdad6;
+  --on-error-container: #93000a;
 
-  --shadow-1: 0 1px 2px rgba(23, 37, 66, 0.08);
-  --shadow-2: 0 8px 24px -8px rgba(23, 37, 66, 0.16);
-  --shadow-3: 0 18px 48px -16px rgba(23, 37, 66, 0.22);
+  --inverse-surface: #30312e;
+  --inverse-on-surface: #f2f1ec;
 
-  --focus-ring: 0 0 0 3px rgba(79, 109, 245, 0.25);
+  /* ألوان الحالة المعروفة (خريطة إلى نظام Atelier) */
+  --ok: #005a52;      --ok-soft: #7ef6e6;
+  --warn: #a93721;    --warn-soft: #ffdad3;
+  --bad: #ba1a1a;     --bad-soft: #ffdad6;
+  --info: #0038dc;    --info-soft: #dee1ff;
+  --idle: #747687;     --idle-soft: #e4e2dd;
+
+  /* الرسوم البيانية — لوحة تحريرية هادئة */
+  --chart-1: #3155f5;  --chart-2: #005a52;  --chart-3: #a93721;
+  --chart-4: #0038dc;  --chart-5: #5fdaca;  --chart-6: #747687;
+  --chart-7: #17233b;  --chart-8: #ffb4a5;
+
+  /* الظلال — خفيفة جدًا، الورق لا "يطفو" */
+  --shadow-1: 0 1px 2px rgba(23, 35, 59, 0.05);
+  --shadow-2: 0 4px 16px -6px rgba(23, 35, 59, 0.10);
+  --shadow-3: 0 12px 36px -12px rgba(23, 35, 59, 0.14);
+
+  --focus-ring: 0 0 0 3px rgba(49, 85, 245, 0.30);
+
+  --scrim: rgba(27, 28, 25, 0.32);
+
+  color-scheme: light;
+}
+
+/* ---------- الثيم الداكن (اختياري — حبر على ورق معكوس) ---------- */
+[data-theme="dark"] {
+  --surface: #1b1c19;
+  --surface-dim: #191a17;
+  --surface-low: #23241f;
+  --surface-c: #23241f;
+  --surface-c-low: #23241f;
+  --surface-c-high: #2b2c27;
+  --surface-c-highest: #333430;
+  --surface-c-lowest: #23241f;
+  --paper: #23241f;
+
+  --on-surface: #f2f1ec;
+  --on-surface-var: #c4c5d8;
+  --ink-navy: #e4e6ff;
+
+  --outline: #8d90a1;
+  --outline-var: #444656;
+
+  --primary: #bac3ff;
+  --primary-strong: #dee1ff;
+  --primary-container: #3155f5;
+  --on-primary-container: #e4e6ff;
+  --primary-fixed: #0038dc;
+  --primary-fixed-dim: #0031c5;
+  --on-primary-fixed: #dee1ff;
+  --inverse-primary: #0038dc;
+
+  --secondary: #ffb4a5;
+  --secondary-container: #a93721;
+  --on-secondary-container: #ffdad3;
+  --secondary-fixed: #fd7458;
+  --secondary-fixed-dim: #a93721;
+  --on-secondary-fixed: #ffdad3;
+
+  --tertiary: #5fdaca;
+  --tertiary-container: #005a52;
+  --on-tertiary-container: #7ef6e6;
+  --tertiary-fixed: #005a52;
+  --tertiary-fixed-dim: #005049;
+  --on-tertiary-fixed: #7ef6e6;
+
+  --error: #ffb4ab;
+  --error-container: #93000a;
+  --on-error-container: #ffdad6;
+
+  --inverse-surface: #f2f1ec;
+  --inverse-on-surface: #30312e;
+
+  --ok: #5fdaca;    --ok-soft: #005049;
+  --warn: #ffb4a5;  --warn-soft: #a93721;
+  --bad: #ffb4ab;   --bad-soft: #93000a;
+  --info: #bac3ff;  --info-soft: #0031c5;
+  --idle: #8d90a1;  --idle-soft: #2b2c27;
+
+  --chart-1: #bac3ff;  --chart-2: #5fdaca;  --chart-3: #ffb4a5;
+  --chart-4: #dee1ff; --chart-5: #83fcec;  --chart-6: #8d90a1;
+  --chart-7: #e4e6ff; --chart-8: #fd7458;
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-2: 0 4px 16px -6px rgba(0, 0, 0, 0.4);
+  --shadow-3: 0 12px 36px -12px rgba(0, 0, 0, 0.5);
+
+  --focus-ring: 0 0 0 3px rgba(186, 195, 255, 0.35);
+
+  --scrim: rgba(0, 0, 0, 0.5);
+
+  color-scheme: dark;
+}
+
+/* ---------- المقاسات ---------- */
+:root {
+  --r-sm: 0.25rem;   /* 4px  — chips صغيرة */
+  --r-md: 0.5rem;    /* 8px  — افتراضي */
+  --r-lg: 0.75rem;   /* 12px — بطاقات */
+  --r-xl: 1rem;      /* 16px — لوحات كبيرة */
+  --r-full: 999px;
+
+  --sp-1: 0.25rem;   /* 4px  — space-xs */
+  --sp-2: 0.5rem;    /* 8px  — space-sm */
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;      /* space-md */
+  --sp-5: 1.25rem;
+  --sp-6: 1.5rem;    /* gutter — space-lg */
+  --sp-8: 2rem;      /* margin — space-xl */
+  --sp-10: 2.5rem;   /* space-xl */
+
+  --sidebar-w: 264px;
+  --sidebar-w-icon: 80px;
+  --topbar-h: 64px;
+
+  --fs-xs: 11px;    /* label-sm */
+  --fs-sm: 12px;    /* label-md */
+  --fs-md: 13px;    /* body-sm */
+  --fs-lg: 14px;    /* body-md / label-lg */
+  --fs-xl: 16px;    /* body-lg */
+  --fs-2xl: 20px;   /* headline-sm */
+  --fs-3xl: 24px;   /* headline-md */
+  --fs-4xl: 32px;   /* headline-lg */
+
+  --font-track-tight: -0.01em;
+  --font-track-tighter: -0.015em;
+
+  --tr-fast: 0.15s cubic-bezier(0.33, 1, 0.68, 1);
+  --tr-med: 0.28s cubic-bezier(0.33, 1, 0.68, 1);
 }

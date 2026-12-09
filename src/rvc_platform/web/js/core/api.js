@@ -15,6 +15,9 @@ import { S } from "./i18n.js";
 export const TOKEN_KEY = "ivs_token";
 export const API_BASE = "/api";
 
+/* قفل إعادة التوجيه عند 401 (مرة واحدة لكل تحميل صفحة) */
+let API_ON_401 = false;
+
 /* ------------------------------ الأخطاء ------------------------------ */
 
 export class ApiError extends Error {
@@ -127,7 +130,18 @@ async function request(path, options = {}) {
       if (typeof data.detail === "string") detail = data.detail;
       else if (Array.isArray(data.detail)) detail = data.detail.map((d) => d?.msg || "").filter(Boolean).join("؛ ");
     } catch { /* not json */ }
-    if (resp.status === 401) bus.emit("auth-error", resp.status);
+    if (resp.status === 401) {
+      bus.emit("auth-error", resp.status);
+      /* الجلسة انتهت/غير موجودة — عودة واحدة إلى صفحة الدخول (مع
+         مسار العودة) حتى لا تظل الصفحة تدور في حلقة 401.
+         التوكن المحفوظ (إن وُجد) يخص الوصول الخارجي ولا يُستخدم هنا
+         إلا إذا ضبطه المستخدم بنفسه من الإعدادات. */
+      if (!API_ON_401) {
+        API_ON_401 = true;
+        const next = encodeURIComponent(location.pathname + location.hash);
+        location.replace(`/login?next=${next}`);
+      }
+    }
     throw new ApiError(mapStatus(resp.status, detail), resp.status, detail);
   }
 

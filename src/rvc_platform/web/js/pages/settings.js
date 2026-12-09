@@ -71,7 +71,7 @@ function kvRow(k, v) {
 
 /* ============================== رمز المصادقة ============================== */
 
-const tokenCard = card("key", S("رمز المصادقة", "Bearer Token"));
+const tokenCard = card("key", S("رمز المصادقة الخارجي (اختياري)", "External Auth Token (optional)"));
 
 const tokenInput = el("input", {
   type: "password", id: "st-token", class: "input ltr",
@@ -92,12 +92,12 @@ const btnTokenTest = el("button", { class: "btn", type: "button", id: "st-token-
 tokenCard.body.append(
   el("div", { class: "field" }, [
     el("label", { for: "st-token" }, [
-      S("الرمز (من ملف logs/auth.token أو إعداد الخادم)", "Token (from logs/auth.token or server config)"),
+      S("الرمز (من ملف logs/auth.token أو إعداد الخادم) — للوصول من خارج لوحة التحكم فقط", "Token (from logs/auth.token or server config) — external access only"),
     ]),
     tokenInput,
     el("span", { class: "hint" }, [
-      S("يُحفظ محليًا في المتصفح (localStorage) ويُرسل مع كل طلب عبر ترويسة Authorization — ويُستخدم أيضًا لاتصال WebSocket اللحظي.",
-        "Stored locally in the browser (localStorage) and sent with every request via the Authorization header — also used for the realtime WebSocket."),
+      S("لوحة التحكم داخل هذا المتصفح تعمل بجلسة المستخدم (كوكي) ولا تحتاج هذا الرمز. الرمز للاستخدام الخارجي: سكربتات، API، CI، أو ربط WebSocket من أجهزة أخرى.",
+        "The control panel in this browser uses your login session and never needs this token. The token is for external access: scripts, API, CI, or WebSocket from other machines."),
     ]),
   ]),
   el("div", { class: "row" }, [btnTokenSave, btnTokenClear, btnTokenTest]),
@@ -114,8 +114,8 @@ function renderTokenState() {
   clear(tokenState);
   tokenState.append(
     has
-      ? el("span", { class: "badge ok dot" }, [S("رمز محفوظ", "Token saved")])
-      : el("span", { class: "badge warn" }, [S("لا يوجد رمز", "No token")]),
+      ? el("span", { class: "badge ok dot" }, [S("رمز خارجي محفوظ", "External token saved")])
+      : el("span", { class: "badge idle" }, [S("لا حاجة داخل اللوحة — اختياري للخارج", "Not needed inside the panel — optional for external use")]),
     el("span", { class: "small dim" }, [
       has
         ? S("يُستخدم للطلبات وWebSocket.", "Used for requests and WebSocket.")
