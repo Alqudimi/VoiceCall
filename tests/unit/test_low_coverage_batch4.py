@@ -19,12 +19,9 @@ import soundfile as sf
 
 
 def _mk_auth(enabled):
-    from pathlib import Path
-    import tempfile
-    from rvc_platform.infrastructure.security.auth import SessionAuth, TokenAuth, UserStore
-    d = Path(tempfile.mkdtemp())
+    from rvc_platform.infrastructure.security.auth import SessionAuth, TokenAuth
     return TokenAuth("secret", enabled=enabled,
-                     sessions=SessionAuth("k"), users=UserStore(d / "u.json"))
+                     sessions=SessionAuth("k"))
 
 
 class TestAuth:
@@ -54,8 +51,14 @@ class TestAuth:
 
         auth = _mk_auth(False)
         # disabled -> never raises even with no request headers
+        class _FakeURL:
+            query = ""
+
         class FakeRequest:
             headers: dict = {}
+            cookies: dict = {}
+            method = "GET"
+            url = _FakeURL()
 
         auth.guard_http(FakeRequest())  # type: ignore[arg-type]
 
@@ -66,6 +69,9 @@ class TestAuth:
 
         class OkRequest:
             headers = {"Authorization": "Bearer secret"}
+            cookies: dict = {}
+            method = "GET"
+            url = _FakeURL()
 
         auth_on.guard_http(OkRequest())  # type: ignore[arg-type]
 
@@ -76,6 +82,8 @@ class TestAuth:
         class FakeWS:
             def __init__(self, headers):
                 self.headers = headers
+                self.cookies: dict = {}
+                self.url = None
                 self.closed = None
 
             async def close(self, code, reason):

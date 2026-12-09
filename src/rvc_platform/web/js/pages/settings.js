@@ -71,7 +71,7 @@ function kvRow(k, v) {
 
 /* ============================== رمز المصادقة ============================== */
 
-const tokenCard = card("key", S("رمز المصادقة الخارجي (اختياري)", "External Auth Token (optional)"));
+const tokenCard = card("key", S("رمز الوصول", "Access Token"));
 
 const tokenInput = el("input", {
   type: "password", id: "st-token", class: "input ltr",
@@ -92,20 +92,20 @@ const btnTokenTest = el("button", { class: "btn", type: "button", id: "st-token-
 tokenCard.body.append(
   el("div", { class: "field" }, [
     el("label", { for: "st-token" }, [
-      S("الرمز (من ملف logs/auth.token أو إعداد الخادم) — للوصول من خارج لوحة التحكم فقط", "Token (from logs/auth.token or server config) — external access only"),
+      S("رمز الوصول (من ملف logs/auth.token أو خلية Colab) — نفس رمز صفحة الدخول", "Access token (from logs/auth.token or the Colab cell) — the same token as the login page"),
     ]),
     tokenInput,
     el("span", { class: "hint" }, [
-      S("لوحة التحكم داخل هذا المتصفح تعمل بجلسة المستخدم (كوكي) ولا تحتاج هذا الرمز. الرمز للاستخدام الخارجي: سكربتات، API، CI، أو ربط WebSocket من أجهزة أخرى.",
-        "The control panel in this browser uses your login session and never needs this token. The token is for external access: scripts, API, CI, or WebSocket from other machines."),
+      S("هذا هو رمز الدخول الموحّد: يعمل في لوحة التحكم (جلسة الدخول) وللوصول الخارجي (سكربتات، API، CI، WebSocket من أجهزة أخرى). حفظه هنا اختصار للدخول بلا لصقه في كل مرة.",
+        "This is the single access token: it powers the panel (login session) and external access (scripts, API, CI, WebSocket from other machines). Saving it here is a shortcut so you don't retype it."),
     ]),
   ]),
   el("div", { class: "row" }, [btnTokenSave, btnTokenClear, btnTokenTest]),
   tokenState,
   el("div", { class: "notice info" }, [
     icon("shield", 16),
-    S("إذا كان النفق العام مفعّلًا فإن الخادم يفرض المصادقة بالرمز إجباريًا على كل نداءات API.",
-      "When the public tunnel is enabled the server enforces the token on every API call."),
+    S("إذا كان النفق العام مفعّلًا فإن الخادم يفرض المصادقة بالرمز إجباريًا على كل نداءات API، وتغيير الرمز يُنهي كل الجلسات المفتوحة.",
+      "When the public tunnel is enabled the server enforces the token on every API call, and rotating the token kills every open session."),
   ]),
 );
 
@@ -114,8 +114,8 @@ function renderTokenState() {
   clear(tokenState);
   tokenState.append(
     has
-      ? el("span", { class: "badge ok dot" }, [S("رمز خارجي محفوظ", "External token saved")])
-      : el("span", { class: "badge idle" }, [S("لا حاجة داخل اللوحة — اختياري للخارج", "Not needed inside the panel — optional for external use")]),
+      ? el("span", { class: "badge ok dot" }, [S("رمز محفوظ في هذا المتصفح", "Token saved in this browser")])
+      : el("span", { class: "badge idle" }, [S("غير محفوظ — سجّل الدخول من صفحة /login", "Not saved — log in from /login")]),
     el("span", { class: "small dim" }, [
       has
         ? S("يُستخدم للطلبات وWebSocket.", "Used for requests and WebSocket.")

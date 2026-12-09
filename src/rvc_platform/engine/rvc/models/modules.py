@@ -11,6 +11,7 @@
 # --------------------------------------------------------------------------- #
 import copy
 import math
+import warnings
 from typing import Optional, Tuple
 
 import numpy as np
@@ -20,6 +21,13 @@ from torch import nn
 from torch.nn import AvgPool1d, Conv1d, Conv2d, ConvTranspose1d
 from torch.nn import functional as F
 from torch.nn.utils import remove_weight_norm, weight_norm
+
+# ``torch.nn.utils.weight_norm`` emits a FutureWarning on torch>=2.1. The
+# parametrized replacement changes the state-dict layout (weight_g/weight_v
+# vs parametrizations), breaking every existing RVC checkpoint — keep the
+# legacy implementation and silence the deprecation at the definition site.
+warnings.filterwarnings(
+    "ignore", message="`torch.nn.utils.weight_norm` is deprecated.*")
 
 from rvc_platform.engine.rvc.models import commons
 from rvc_platform.engine.rvc.models.commons import get_padding, init_weights

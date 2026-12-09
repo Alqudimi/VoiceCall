@@ -6,7 +6,12 @@ import pytest
 
 
 @pytest.fixture()
-def forge_env(project_env, monkeypatch):
+def forge_env(project_env, monkeypatch, tmp_path):
+    # unique runtime dir + no system-socket detection → hermetic tests on
+    # any machine (a real desktop PipeWire must not leak into the asserts)
+    monkeypatch.setenv("VC_FORGE_RUNTIME_DIR", str(tmp_path / "xdgh"))
+    from rvc_platform.application import vcforge_service as _vs
+    monkeypatch.setattr(_vs, "_system_socket_paths", lambda: [])
     monkeypatch.setenv("RVC_HF_TOKEN", "hf-test-token")
     monkeypatch.setenv("RVC_HF_REPO", "eng7mi/Iraqi-v3")
     monkeypatch.setenv("RVC_HF_LOCAL_NAME", "iraqi_voice")
@@ -69,6 +74,65 @@ def test_verify_api_offline(forge_env):
     out = forge_env.verify_api()
     assert out["ok"] is False
     assert "error" in out
+
+
+# ------------------------------------------------------------------ pipewire (headless fix)
+def test_headless_pipewire_config_shape(forge_env):
+    """The shipped config must not reference ALSA (exit-234 fix) and must
+    load libpipewire-module-access (clients hang without it)."""
+    from rvc_platform.application.vcforge_service import pw_config_file
+    conf = pw_config_file()
+    assert conf.is_file()
+    text = conf.read_text(encoding="utf-8")
+    assert "api.alsa" not in text            # no ALSA monitor objects
+    assert "minimal.use-udev" not in text    # no udev enumeration
+    assert "libpipewire-module-access" in text
+    assert "libpipewire-module-rt" in text
+    assert "ifexists nofail" in text         # rt failure must not be fatal
+    assert "Dummy-Driver" in text           # a driver node for clients
+    assert "core.daemon = true" in text
+    # stable idempotency — second call returns the same file untouched
+    assert pw_config_file() == conf
+
+
+def test_pipewire_package_sets_have_fallbacks(forge_env):
+    """t64 ↔ legacy names so the download works on jammy and noble+."""
+    from rvc_platform.application.vcforge_service import _pw_package_sets
+    sets = dict(_pw_package_sets())
+    assert sets["pipewire library"] == ["libpipewire-0.3-0t64", "libpipewire-0.3-0"]
+    # every essential package family is present exactly once
+    assert len(_pw_package_sets()) == 6
+
+
+def test_setup_pipewire_is_best_effort(forge_env, monkeypatch):
+    """A PipeWire failure must NOT kill the forge pipeline anymore
+    (the Colab log's fatal exit-234 came from this step)."""
+    from rvc_platform.application import vcforge_service as vs
+
+    def _boom(progress=None):
+        raise vs.VCForgeError("PipeWire daemon exited early (code 234): simulated")
+
+    monkeypatch.setattr(vs, "install_pipewire", _boom)
+    svc = forge_env  # VCForgeService instance
+    svc._setup_pipewire()  # must not raise
+    assert svc.progress == 0.55
+    assert any("continuing WITHOUT it" in line for line in svc.log_tail)
+
+
+def test_pipewire_status_reports_system_socket(forge_env, monkeypatch, tmp_path):
+    """A reachable system daemon socket is reported as running (source=system)."""
+    from rvc_platform.application import vcforge_service as vs
+
+    fake = tmp_path / "pipewire-0"
+    monkeypatch.setattr(vs, "_system_socket_paths", lambda: [fake])
+    import socket as _socket
+    with _socket.socket(_socket.AF_UNIX) as srv:
+        srv.bind(str(fake))
+        srv.listen(1)
+        st = vs.pipewire_status()
+    assert st["daemon_running"] is True
+    assert st["socket_source"] == "system"
+    assert st["socket"] == str(fake)
 
 
 def test_download_fails_without_token(project_env, monkeypatch):

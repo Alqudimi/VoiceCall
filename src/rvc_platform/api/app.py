@@ -47,14 +47,14 @@ from rvc_platform.infrastructure.paths import get_paths
 from rvc_platform.infrastructure.persistence.model_repository import ModelRepository
 from rvc_platform.infrastructure.persistence.voiceprint_repository import VoiceprintRepository
 from rvc_platform.infrastructure.processes.manager import ProcessManager
-from rvc_platform.infrastructure.security.auth import SessionAuth, TokenAuth, UserStore
+from rvc_platform.infrastructure.security.auth import SessionAuth, TokenAuth
 from rvc_platform.utils.device import select_device
 
 logger = logging.getLogger(__name__)
 
 
 class _AuthGuardMiddleware:
-    """Pure ASGI guard for /api/* routes — session cookie OR bearer token.
+    """Pure ASGI guard for /api/* routes — session cookie OR token.
 
     Deliberately NOT ``@app.middleware("http")`` (BaseHTTPMiddleware): a
     function middleware replays the inner app's response body and, combined
@@ -63,11 +63,12 @@ class _AuthGuardMiddleware:
     ASGI middleware short-circuits with a single, correctly framed response
     and never touches successful response bodies.
 
-    Two credentials, deliberately separated:
-    * **``vc_session`` cookie** — set by ``POST /api/auth/login`` from the
-      control panel (username + password, once). Authorizes the whole panel;
-      no token involved.
-    * **Bearer token** — for access from OUTSIDE the panel: scripts, CI,
+    ONE credential — the access token — two transports:
+    * **``vc_session`` cookie** — set by ``POST /api/auth/login`` when the
+      browser pastes the token (once). The cookie is bound to the client
+      fingerprint AND to a hash of the current token, so rotating the
+      token immediately invalidates every panel session.
+    * **Token itself** — for access from OUTSIDE the panel: scripts, CI,
       tunnels. ``Authorization: Bearer <token>`` header, plus a
       ``?token=<token>`` query fallback for browser primitives that cannot
       set headers (``EventSource`` SSE, ``<audio>``, ``<img>``), limited to
@@ -93,7 +94,8 @@ class _AuthGuardMiddleware:
                 and not public
                 and self.auth.enabled
             ):
-                # 1) session cookie (panel login) — fingerprint-bound HMAC
+                # 1) session cookie (panel login) — HMAC bound to the
+                #    client fingerprint AND the current token binder
                 cookie_value = None
                 for key, value in scope.get("headers", []):
                     if key == b"cookie":
@@ -102,7 +104,8 @@ class _AuthGuardMiddleware:
                             if k == "vc_session":
                                 cookie_value = v
                         break
-                if cookie_value and self.auth.sessions.check_raw(scope, cookie_value):
+                if cookie_value and self.auth.sessions.check_raw(
+                        scope, cookie_value, binder=self.auth.token_binder()):
                     await self.app(scope, receive, send)
                     return
 
@@ -249,15 +252,17 @@ def create_app() -> FastAPI:
     )
 
     token = config.server.effective_token(paths.logs / "auth.token") if config.server.auth_enabled else config.server.auth_token
-    # panel sessions: username+password once → cookie (14 days);
-    # bearer token stays for external/programmatic access only.
-    users = UserStore(paths.logs / "auth_users.json")
+    # panel sessions: paste the token once on /login → cookie (14 days,
+    # bound to the current token — rotation kills every cookie);
+    # the same token doubles as the Bearer/?token= credential for
+    # external/programmatic access.
     sessions = SessionAuth(secret=_load_or_create_session_key(paths.logs))
-    auth = TokenAuth(token, enabled=config.server.auth_enabled, sessions=sessions, users=users)
+    auth = TokenAuth(token, enabled=config.server.auth_enabled, sessions=sessions)
     if config.server.auth_enabled and config.server.auth_token == "":
         logger.warning("auth enabled with auto-generated token — see logs/auth.token")
-    if users.empty():
-        logger.info("panel auth: no accounts yet — /login offers one-time setup")
+    if config.server.auth_enabled:
+        logger.info("panel auth: token-based — paste the token from "
+                    "logs/auth.token (or the Colab console box) on /login")
 
     def enable_auth_for_tunnel() -> None:
         if not auth.enabled:

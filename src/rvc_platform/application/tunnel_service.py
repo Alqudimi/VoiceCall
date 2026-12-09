@@ -162,7 +162,19 @@ class TunnelService:
             finally:
                 client.close()
         except Exception as exc:  # noqa: BLE001
-            logger.warning("tunnel verification failed for %s: %s", url, exc)
+            # quick-tunnel hostnames take ~10-40s to propagate in DNS —
+            # that is EXPECTED warm-up, not a failure worth a warning
+            # (the old code spammed "verification failed" warnings every
+            # poll until the name resolved).
+            msg = str(exc)
+            if ("Name or service not known" in msg
+                    or "Temporary failure in name resolution" in msg
+                    or "getaddrinfo" in msg
+                    or exc.__class__.__name__ == "ConnectError"):
+                logger.info(
+                    "tunnel not reachable yet (DNS still propagating for %s) — retrying", url)
+            else:
+                logger.warning("tunnel verification failed for %s: %s", url, msg)
             return False
 
     def _await_verified_url(self, url: str) -> bool:

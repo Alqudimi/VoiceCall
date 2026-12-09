@@ -337,7 +337,8 @@ class TestAuthGuard:
     def test_guard_blocks_api_without_token(self, client_auth_on):
         r = client_auth_on.get("/api/system")
         assert r.status_code == 401
-        assert r.json()["detail"] == "missing or invalid bearer token"
+        assert r.json()["detail"] == (
+            "unauthorized — log in from the panel or use a bearer token")
 
     def test_guard_accepts_valid_token(self, client_auth_on):
         r = client_auth_on.get(

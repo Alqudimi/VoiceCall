@@ -1,15 +1,20 @@
-"""Panel authentication routes — login/logout/account + session status.
+"""Panel authentication routes — token login, logout, session status.
 
-Login flow (design: one username+password pair, no tokens in the panel):
-``POST /api/auth/login``  → sets the ``vc_session`` cookie (14 days)
-``POST /api/auth/setup``  → first-run account creation (only when no users exist)
+Token-only design (v3): the access token IS the panel credential.
+
+``POST /api/auth/login``  → body ``{"token": "..."}`` — validates the token
+  (constant-time) and sets the ``vc_session`` cookie (14 days, bound to the
+  client fingerprint AND to the current token — rotating the token kills
+  every cookie).
 ``POST /api/auth/logout`` → clears the cookie
-``GET  /api/auth/status`` → who is logged in / whether setup is needed
+``GET  /api/auth/status`` → login state + whether token auth is enabled
 
-The bearer token stays orthogonal: it authorizes external/programmatic
-access and is NOT needed (nor used) inside the control panel.
+The same token also works as ``Authorization: Bearer`` / ``?token=`` for
+scripts and external access — one credential everywhere.
 """
 from __future__ import annotations
+
+import time
 
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
@@ -17,23 +22,17 @@ from pydantic import BaseModel, Field
 from rvc_platform.infrastructure.security.auth import (
     SESSION_COOKIE,
     SESSION_TTL_S,
-    UserStore,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-USERNAME_MIN = 3
-USERNAME_MAX = 32
-PASSWORD_MIN = 8
+TOKEN_MIN = 8
+TOKEN_MAX = 512
+_LOGIN_DELAY_S = 0.25  # يبطئ أي محاولات تخمين للتوكن
 
 
 class LoginBody(BaseModel):
-    username: str = Field(min_length=USERNAME_MIN, max_length=USERNAME_MAX)
-    password: str = Field(min_length=PASSWORD_MIN, max_length=256)
-
-
-def _users(request: Request) -> UserStore:
-    return request.app.state.services["auth"].users
+    token: str = Field(min_length=TOKEN_MIN, max_length=TOKEN_MAX)
 
 
 def _set_session_cookie(resp: Response, value: str) -> None:
@@ -50,51 +49,28 @@ def _set_session_cookie(resp: Response, value: str) -> None:
 @router.get("/status")
 def auth_status(request: Request):
     auth = request.app.state.services["auth"]
-    users: UserStore = auth.users
-    logged_in = auth.session_ok(request)
-    user = None
-    if logged_in:
-        cookie = request.cookies.get(SESSION_COOKIE, "")
-        # اسم المستخدم غير مضمّن في الكوكي (بدون هوية قابلة للتسريب) —
-        # نعيد حالة مجردة: مسجّل/غير مسجّل فقط.
-        user = "panel-user"
     return {
-        "logged_in": logged_in,
-        "user": user,
-        "needs_setup": users.empty(),
-        "accounts": users.count(),
+        "logged_in": auth.session_ok(request),
         "token_auth_enabled": auth.enabled,
-        "mode": "session-cookie",
+        "mode": "token",
     }
 
 
 @router.post("/login")
 def login(body: LoginBody, request: Request, response: Response):
-    users = _users(request)
-    if users.empty():
-        return {"ok": False, "needs_setup": True,
-                "detail": "no accounts yet — create one first (setup)"}
-    if not users.check(body.username, body.password):
-        # 401 مع بنية ثابتة حتى لا تُستخدم الرسالة لتمييز أسماء المستخدمين
+    auth = request.app.state.services["auth"]
+    if not auth.enabled:
+        # المصادقة معطّلة — لا حاجة للتوكن؛ أي نداء API متاح أصلًا
+        return {"ok": False, "logged_in": False,
+                "detail": "المصادقة معطّلة على هذا الخادم — لا حاجة للدخول"}
+    if not auth.check_token(body.token):
+        # 401 برسالة ثابتة + تأخير بسيط لإبطاء التخمين
+        time.sleep(_LOGIN_DELAY_S)
         response.status_code = 401
-        return {"ok": False, "detail": "بيانات الدخول غير صحيحة",
-                "needs_setup": False}
-    auth = request.app.state.services["auth"]
-    _set_session_cookie(response, auth.sessions.issue(request))
+        return {"ok": False, "detail": "رمز الدخول غير صحيح"}
+    _set_session_cookie(response, auth.sessions.issue(
+        request, binder=auth.token_binder()))
     return {"ok": True, "logged_in": True}
-
-
-@router.post("/setup")
-def setup(body: LoginBody, request: Request, response: Response):
-    """One-time first-account creation — only allowed while no accounts exist."""
-    users = _users(request)
-    if not users.empty():
-        response.status_code = 409
-        return {"ok": False, "detail": "حساب موجود بالفعل — استخدم تسجيل الدخول"}
-    users.create(body.username, body.password)
-    auth = request.app.state.services["auth"]
-    _set_session_cookie(response, auth.sessions.issue(request))
-    return {"ok": True, "logged_in": True, "created": body.username}
 
 
 @router.post("/logout")

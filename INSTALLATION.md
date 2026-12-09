@@ -122,7 +122,7 @@ curl -fsSL <repo>/scripts/colab/install_colab.sh | bash
 6. يستأنف تلقائيًا من آخر checkpoint موجود عند إعادة التشغيل.
 
 > الرمز: نفق Cloudflare يُفعّل المصادقة تلقائيًا — كل نداءات `/api/*` تعيد 401
-> حتى تدخل التوكن من تبويب الإعدادات في الواجهة (اقرأه من `logs/auth.token`).
+> حتى تدخل التوكن في صفحة الدخول (اقرأه من `logs/auth.token` — نفس الرمز يعمل للوصول الخارجي عبر Bearer).
 
 يوجد أيضًا دفتر جupyter مكافئ: `notebooks/RVC_Training_Colab.ipynb` — نفس الخطوات
 في خلايا قابلة للتشغيل. تفاصيل التدريب في TRAINING.md (قسم Colab).

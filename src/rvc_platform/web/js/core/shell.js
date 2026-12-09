@@ -12,7 +12,7 @@
 
 import { S, lang, setLang } from "./i18n.js";
 import { el, qs, icon, fmtRelative } from "./dom.js";
-import { bus, get, getToken, clearToken, openEvents, ENGINE_LABELS } from "./api.js";
+import { bus, get, post, getToken, clearToken, openEvents, ENGINE_LABELS } from "./api.js";
 import { toast } from "./ui.js";
 import { getTheme, toggleTheme } from "./theme.js";
 
@@ -425,8 +425,13 @@ function openPalette() {
       },
     },
     {
-      label: S("مسح رمز المصادقة (للوصول الخارجي)", "Clear external auth token"), hint: S("أمان", "Security"), ico: "key",
-      run: () => { clearToken(); toast(S("تم مسح الرمز", "Token cleared"), "ok"); },
+      label: S("تسجيل الخروج (إنهاء الجلسة ومسح الرمز)", "Log out (end session and clear token)"), hint: S("أمان", "Security"), ico: "key",
+      run: async () => {
+        try { await post("/auth/logout"); } catch { /* الجلسة قد تكون منتهية أصلًا */ }
+        clearToken();
+        toast(S("تم تسجيل الخروج", "Logged out"), "ok");
+        location.replace("/login");
+      },
     },
     {
       label: S("تبديل الثيم (فاتح/داكن)", "Toggle theme (light/dark)"), hint: S("مظهر", "Appearance"), ico: "sun",

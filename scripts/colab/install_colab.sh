@@ -196,8 +196,9 @@ echo "    !uv run rvc-platform prepare-dataset /content/drive/MyDrive/$DRIVE_DIR
 echo "    !uv run rvc-platform train start --experiment iraqi_voice"
 echo "    !uv run rvc-platform web --host 0.0.0.0 --tunnel   # public UI via quick tunnel"
 echo
-echo "  NOTE: the token for the tunnel-protected API is written to logs/auth.token;"
-echo "  paste it into Settings on the public page (all /api calls return 401 without it)."
+echo "  NOTE: the token for the tunnel-protected panel is written to logs/auth.token;"
+echo "  paste it on the login page (/login) of the public URL (all /api calls return"
+echo "  401 without it). The same token also works as a Bearer token for scripts."
 echo "  training auto-resumes the latest checkpoint on every rerun;"
 echo "  training uses local /content storage; run the Colab snapshot cell to copy"
 echo "  completed checkpoints/models to Drive (RVC_DRIVE_ROOT=$DRIVE_ROOT)."

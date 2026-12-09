@@ -1,40 +1,39 @@
-"""Authentication: browser sessions (username + password, cookie) for the
-control panel, bearer token for programmatic/external access.
+"""Authentication: ONE credential — the access token.
 
-Two independent credentials, two independent paths:
+Token-based panel authentication (v3 of the auth model):
 
-* **Session (login page)** — one username+password pair, stored in
-  ``logs/auth_users.json`` (scrypt-hashed). Successful login sets a signed
-  ``vc_session`` cookie (HttpOnly, SameSite=Lax, 14-day expiry). The whole
-  dashboard — pages and ``/api/*`` — is authorised by this cookie inside the
-  control panel. No token is involved.
+* **The token is the single credential.** It is generated at first boot
+  (``logs/auth.token``) or injected via ``RVC_AUTH_TOKEN`` (the Colab
+  launcher prints it in the console). There are no username/password
+  accounts any more.
 
-* **Bearer token** — kept solely for access *from outside* the panel:
-  scripts, CI, tunnels, EventSource/media URLs (``?token=``). When the user
-  is authenticated via cookie the bearer check is skipped entirely.
+* **Login page** — the browser pastes the token once; the server answers
+  with a signed ``vc_session`` cookie (HttpOnly, SameSite=Lax, 14-day
+  expiry). The cookie is HMAC-signed with a key persisted in
+  ``logs/session.key`` AND bound to BOTH the client fingerprint and a
+  hash of the CURRENT token, so rotating the token (suspected leak, new
+  Colab session) immediately invalidates every panel session — the
+  correct property for a single-credential model.
 
-First-run flow: no users file yet → ``/login`` renders a one-time setup
-form ("create the admin account") instead of the login form.
+* **The same token** authorizes programmatic/external access:
+  ``Authorization: Bearer <token>`` and ``?token=`` for browser
+  primitives (``EventSource``, ``<audio>``, ``<img>``), and the realtime
+  WebSocket (``?token=`` / ``Authorization`` header).
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import secrets
 import time
-from pathlib import Path
 
 from fastapi import HTTPException, Request, WebSocket
-from fastapi.security import HTTPBearer
-
-_bearer = HTTPBearer(auto_error=False)
 
 SESSION_COOKIE = "vc_session"
 SESSION_TTL_S = 14 * 24 * 3600  # 14 يومًا — "مرة واحدة" عمليًا
 
 
-# ------------------------------------------------------------------ hashes
+# ------------------------------------------------------------------ helpers
 def _constant_time_eq(a: str, b: str) -> bool:
     """Deterministic constant-time string equality.
 
@@ -61,88 +60,19 @@ def _safe_eq(a: str, b: str) -> bool:
     return _constant_time_eq(a, b)
 
 
-# ------------------------------------------------------------------ password hashing (scrypt)
-def hash_password(password: str, *, salt: bytes | None = None) -> str:
-    """scrypt(password, salt) → 'scrypt$<salt-hex>$<key-hex>'."""
-    if salt is None:
-        salt = secrets.token_bytes(16)
-    key = hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
-    return f"scrypt${salt.hex()}${key.hex()}"
-
-
-def verify_password(password: str, stored: str) -> bool:
-    try:
-        scheme, salt_hex, key_hex = stored.split("$", 2)
-    except ValueError:
-        return False
-    if scheme != "scrypt":
-        return False
-    try:
-        salt = bytes.fromhex(salt_hex)
-        expected = bytes.fromhex(key_hex)
-    except ValueError:
-        return False
-    candidate = hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
-    return hmac.compare_digest(candidate, expected)
-
-
-# ------------------------------------------------------------------ user store
-class UserStore:
-    """The panel's local accounts — ``logs/auth_users.json`` (never in git)."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        self._cache: dict | None = None
-
-    def _load(self) -> dict:
-        if self._cache is None:
-            try:
-                self._cache = json.loads(self.path.read_text(encoding="utf-8"))
-            except (FileNotFoundError, json.JSONDecodeError):
-                self._cache = {}
-        return self._cache
-
-    def _save(self, data: dict) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        self._cache = data
-
-    # -- api ------------------------------------------------------------
-    def empty(self) -> bool:
-        return not self._load()
-
-    def has(self, username: str) -> bool:
-        return username in self._load()
-
-    def count(self) -> int:
-        return len(self._load())
-
-    def create(self, username: str, password: str) -> None:
-        data = self._load()
-        data[username] = {
-            "hash": hash_password(password),
-            "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        }
-        self._save(data)
-
-    def check(self, username: str, password: str) -> bool:
-        rec = self._load().get(username)
-        if not rec:
-            # مقاومة توقيتية تقريبية: نفّرغ hash حتى لو المستخدم غير موجود
-            verify_password(password, hash_password("timing-equalizer"))
-            return False
-        return verify_password(password, rec["hash"])
-
-
 # ------------------------------------------------------------------ session manager
 class SessionAuth:
     """Signed cookie sessions for the dashboard.
 
     Format: ``exp-timestamp . hex-digest(payload, key)`` with
-    ``payload = exp + client-fingerprint`` — stateless, no server-side store,
-    HMAC-signed with a key PERSISTED in ``logs/session.key`` — deliberately
-    independent from the bearer token so rotating/enabling the token at
-    runtime never invalidates live panel sessions.
+    ``payload = exp + binder + client-fingerprint`` — stateless, no
+    server-side store, HMAC-signed with a key PERSISTED in
+    ``logs/session.key``.
+
+    ``binder`` — an optional secret mixed into the payload. The panel binds
+    it to a hash of the current API token, so a token rotation kills every
+    outstanding cookie (defense against a leaked browser session
+    outliving the credential it was issued from).
     """
 
     FP_BYTES = 16
@@ -155,18 +85,20 @@ class SessionAuth:
     def _sign(self, payload: str) -> str:
         return hmac.new(self._key, payload.encode(), hashlib.sha256).hexdigest()
 
-    def issue(self, request: Request, ttl_s: int = SESSION_TTL_S) -> str:
-        """A fresh session cookie value bound to this client."""
+    def issue(self, request: Request, ttl_s: int = SESSION_TTL_S,
+              binder: str = "") -> str:
+        """A fresh session cookie value bound to this client (and binder)."""
         fp = self.fingerprint(request)
         exp = int(time.time()) + ttl_s
-        payload = f"{exp}.{fp}"
+        payload = f"{exp}.{binder}.{fp}"
         return f"{exp}.{self._sign(payload)}"
 
     def fingerprint(self, request: Request) -> str:
         ua = request.headers.get("user-agent", "") or ""
         return hashlib.sha256(ua.encode()).hexdigest()[: self.FP_BYTES * 2]
 
-    def check_raw(self, scope_or_ws, value: str | None) -> bool:
+    def check_raw(self, scope_or_ws, value: str | None,
+                  binder: str = "") -> bool:
         """Cookie check from a raw ASGI scope (middleware path — no Request)."""
         if not value:
             return False
@@ -175,14 +107,16 @@ class SessionAuth:
             if key == b"user-agent":
                 ua = v.decode("latin-1")
                 break
-        return self._check_fp(value, hashlib.sha256(ua.encode()).hexdigest()[: self.FP_BYTES * 2])
+        return self._check_fp(value, binder,
+                              hashlib.sha256(ua.encode()).hexdigest()[: self.FP_BYTES * 2])
 
-    def check(self, request: Request, value: str | None) -> bool:
+    def check(self, request: Request, value: str | None,
+              binder: str = "") -> bool:
         if not value:
             return False
-        return self._check_fp(value, self.fingerprint(request))
+        return self._check_fp(value, binder, self.fingerprint(request))
 
-    def _check_fp(self, value: str, fp: str) -> bool:
+    def _check_fp(self, value: str, binder: str, fp: str) -> bool:
         parts = value.split(".", 1)
         if len(parts) != 2:
             return False
@@ -193,38 +127,43 @@ class SessionAuth:
             return False
         if time.time() > exp:
             return False
-        payload = f"{exp}.{fp}"
+        payload = f"{exp}.{binder}.{fp}"
         return _safe_eq(self._sign(payload), sig)
 
 
-# ------------------------------------------------------------------ combined guard
+# ------------------------------------------------------------------ unified guard
 class TokenAuth:
-    """Panel authentication, unified.
+    """Panel authentication, unified — ONE token, two transports.
 
     ``check_request`` passes when EITHER:
 
-    1. a valid ``vc_session`` cookie is present (panel login), or
-    2. a valid bearer token / ``?token=`` is present (external access).
+    1. a valid ``vc_session`` cookie is present (login page pasted the
+       token once — cookie bound to fingerprint + current token), or
+    2. the token itself is presented: ``Authorization: Bearer`` header or
+       ``?token=`` query (scripts, CI, EventSource/media URLs).
 
     ``guard_http`` / ``guard_ws`` raise/close on failure.
     """
 
-    def __init__(self, token: str, enabled: bool, sessions: SessionAuth,
-                 users: UserStore) -> None:
+    def __init__(self, token: str, enabled: bool, sessions: SessionAuth) -> None:
         self._token = token
         self.enabled = enabled
         self.sessions = sessions
-        self.users = users
+
+    # -- binder ---------------------------------------------------------
+    def token_binder(self) -> str:
+        """Short stable hash of the current token (mixed into cookies)."""
+        return hashlib.sha256(("binder:" + self._token).encode()).hexdigest()[:16]
 
     # -- cookie path ----------------------------------------------------
     def _cookie_ok(self, request: Request) -> bool:
         value = request.cookies.get(SESSION_COOKIE)
-        return self.sessions.check(request, value)
+        return self.sessions.check(request, value, binder=self.token_binder())
 
     def session_ok(self, request: Request) -> bool:
         return self._cookie_ok(request)
 
-    # -- token path (unchanged semantics) --------------------------------
+    # -- token path ------------------------------------------------------
     def check_header(self, header: str | None) -> bool:
         if not self.enabled:
             return True
@@ -234,13 +173,21 @@ class TokenAuth:
         return _safe_eq(candidate, self._token)
 
     def check_token(self, candidate: str | None) -> bool:
-        """Raw-token check (query-string transport used by EventSource and
-        media elements — mirrors the realtime WebSocket ``?token=`` path)."""
+        """Raw-token check — constant time, case sensitive.
+
+        Used by the login endpoint and by the query-string transport
+        (EventSource / media elements) — mirrors the realtime WebSocket
+        ``?token=`` path.
+        """
         if not self.enabled:
             return True
         if not candidate:
             return False
         return _safe_eq(candidate, self._token)
+
+    def rotate_token(self, new_token: str) -> None:
+        """Swap the credential — every outstanding cookie dies with it."""
+        self._token = new_token
 
     # -- combined --------------------------------------------------------
     def check_request(self, request: Request) -> bool:
@@ -262,7 +209,7 @@ class TokenAuth:
             return
         raise HTTPException(
             status_code=401,
-            detail="unauthorized — log in from the panel or use a bearer token",
+            detail="unauthorized — log in with the access token or use a bearer token",
         )
 
     async def guard_ws(self, ws: WebSocket) -> bool:

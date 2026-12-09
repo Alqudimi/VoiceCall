@@ -88,11 +88,12 @@ def test_conversion_settings_validation():
 
 
 def test_token_auth_compare():
-    auth = TokenAuth("secret-token", enabled=True)
+    from rvc_platform.infrastructure.security.auth import SessionAuth
+    auth = TokenAuth("secret-token", enabled=True, sessions=SessionAuth("k"))
     assert auth.check_header("Bearer secret-token")
     assert not auth.check_header("Bearer wrong")
     assert not auth.check_header(None)
-    disabled = TokenAuth("", enabled=False)
+    disabled = TokenAuth("", enabled=False, sessions=SessionAuth("k"))
     assert disabled.check_header(None)
 
 

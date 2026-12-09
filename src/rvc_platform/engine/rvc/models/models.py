@@ -11,6 +11,7 @@
 # --------------------------------------------------------------------------- #
 import math
 import logging
+import warnings
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,12 @@ from torch import nn
 from torch.nn import AvgPool1d, Conv1d, Conv2d, ConvTranspose1d
 from torch.nn import functional as F
 from torch.nn.utils import remove_weight_norm, spectral_norm, weight_norm
+
+# same rationale as modules.py — legacy weight_norm keeps checkpoint
+# compatibility; silence its FutureWarning instead of breaking state-dicts.
+warnings.filterwarnings(
+    "ignore", message="`torch.nn.utils.weight_norm` is deprecated.*")
+
 from rvc_platform.engine.rvc.models import attentions, commons, modules
 from rvc_platform.engine.rvc.models.commons import get_padding, init_weights
 

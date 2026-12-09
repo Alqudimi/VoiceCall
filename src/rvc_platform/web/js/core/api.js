@@ -30,8 +30,8 @@ export class ApiError extends Error {
 }
 
 const TOKEN_MSG = () => S(
-  "الرمز غير صالح أو مفقود — أضف الرمز من صفحة الإعدادات",
-  "Invalid or missing token — add it in Settings",
+  "رمز الوصول غير صالح أو مفقود — سجّل الدخول بالرمز من صفحة الدخول",
+  "Invalid or missing access token — log in from the login page",
 );
 
 const HTTP_AR = () => ({

@@ -87,7 +87,11 @@ class TestTunnelService:
 
     def test_stop_and_status_idle(self, tmp_path):
         svc = self._svc(tmp_path)
-        assert svc.stop() == {"running": False, "clean": False}
+        result = svc.stop()
+        # العقد الحالي: running=False + clean (لا شيء كان يعمل أصلًا) + provider
+        assert result["running"] is False
+        assert result["clean"] is True
+        assert result["provider"] is None
         st = svc.status()
         assert st["running"] is False and st["url"] is None
 

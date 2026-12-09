@@ -3,12 +3,14 @@
 هذه الوحدة هي «الطرف الثالث» لتحويل الصوت اللحظي داخل المنصة: تثبّت
 خادم VCClient Forge (w-okada fork، معمارية pure-ONNX) تحت
 ``third_party/vcclient-forge``، تُجهّز له بيئة PipeWire صوتية محلية
-(بدون صلاحيات root عند غياب مثبت النظام)، ثم تنزّل نموذج الصوت الافتراضي
-من HuggingFace عبر نفس متغيرات البيئة التي يستخدمها المشروع
-(``RVC_HF_REPO`` / ``RVC_HF_TOKEN`` / ``RVC_HF_MODEL_FILE`` /
-``RVC_HF_INDEX_FILE`` / ``RVC_HF_LOCAL_NAME``…) وتستورده إلى كتالوج
-نماذج Forge عبر ``POST /api/models`` (بتحويل .pth→ONNX تلقائيًا)، ثم
-تضبطه كنموذج افتراضي في إعدادات Forge ويُطلق الخادم على منفذه (18888).
+(بدون صلاحيات root عند غياب مثبت النظام — وخطوة اختيارية: الخادم
+يعمل بلا أجهزة صوت محلية لأن الصوت يصل عبر WebSocket من المتصفح)،
+ثم تنزّل نموذج الصوت الافتراضي من HuggingFace عبر نفس متغيرات البيئة
+التي يستخدمها المشروع (``RVC_HF_REPO`` / ``RVC_HF_TOKEN`` /
+``RVC_HF_MODEL_FILE`` / ``RVC_HF_INDEX_FILE`` / ``RVC_HF_LOCAL_NAME``…)
+وتستورده إلى كتالوج نماذج Forge عبر ``POST /api/models`` (بتحويل
+.pth→ONNX تلقائيًا)، ثم تضبطه كنموذج افتراضي في إعدادات Forge
+ويُطلق الخادم على منفذه (18888).
 
 كل الأسرار (توكن HF) تُحقن عبر متغيرات البيئة فقط — لا تُخزَّن أبدًا في
 أي ملف ولا تُعاد في أي استجابة API (قيمة منطقية ``token_configured`` فقط).
@@ -77,9 +79,99 @@ def runtime_dir() -> Path:
 # PipeWire user-space helpers (no root required)
 # ====================================================================== #
 
+# Verified headless daemon config — fixes the Colab crash
+# "PipeWire daemon exited early (code 234)":
+#
+#   * Stock minimal.conf (pipewire 1.0.x, Ubuntu noble) creates a monitor
+#     bound to ALSA "hw:0"; in a container with no sound card that open()
+#     fails and pw_context creation ABORTS with -EINVAL → exit code 234.
+#   * This config references no ALSA/udev object at all — only the
+#     protocol socket, core factories and a dummy driver node.
+#   * libpipewire-module-access is REQUIRED: without it new client
+#     connections stay in a pending access state and their registry
+#     sync never completes (clients hang).
+#   * module-rt is ifexists+nofail — realtime privileges are unavailable
+#     on servers/containers and must not be fatal.
+#
+# Verified against pipewire 0.3.48 (jammy), 1.0.5 (noble) and 1.4.2
+# (trixie): socket created, pw-cli/pw-dump enumerate the core and the
+# Dummy-Driver node.
+_HEADLESS_PIPEWIRE_CONF = """\
+# VoiceCall — headless PipeWire daemon (no ALSA/udev dependencies).
+# Provides the pipewire-0 socket + a dummy driver so native clients can
+# connect; safe on servers/containers with no sound card.
+context.properties = {
+    core.daemon = true
+    core.name   = pipewire-0
+    settings.check-quantum = true
+    settings.check-rate    = true
+}
+
+context.spa-libs = {
+    audio.convert.* = audioconvert/libspa-audioconvert
+    support.*       = support/libspa-support
+}
+
+context.modules = [
+    {   name = libpipewire-module-rt
+        args = { nice.level = -11  rt.prio = 88 }
+        flags = [ ifexists nofail ]
+    }
+    # The native communication protocol (the pipewire-0 socket).
+    {   name = libpipewire-module-protocol-native }
+    # Metadata objects.
+    {   name = libpipewire-module-metadata }
+    # Nodes that run in the server context.
+    {   name = libpipewire-module-spa-node-factory }
+    # Nodes provided by clients.
+    {   name = libpipewire-module-client-node }
+    # Access checks: REQUIRED — without it new client connections stay
+    # in a pending access state and never receive their registry sync.
+    {   name = libpipewire-module-access }
+    # Adapter + link factories (optional helpers).
+    {   name = libpipewire-module-adapter flags = [ ifexists nofail ] }
+    {   name = libpipewire-module-link-factory flags = [ ifexists nofail ] }
+]
+
+context.objects = [
+    # A dummy driver node so linked clients have a clock to sync against
+    # even with zero audio hardware.
+    {   factory = spa-node-factory
+        args = {
+            factory.name    = support.node.driver
+            node.name       = Dummy-Driver
+            node.group      = pipewire.dummy
+            priority.driver = 20000
+        }
+    }
+]
+"""
+
+
 def pw_root() -> Path:
     """User-space PipeWire installation root (extracted .deb packages)."""
     return get_paths().root / "third_party" / "pipewire-root"
+
+
+def pw_config_file() -> Path:
+    """Write (once) the verified headless config beside the extracted root."""
+    conf = pw_root() / "vcforge-pipewire.conf"
+    if not conf.is_file():
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        conf.write_text(_HEADLESS_PIPEWIRE_CONF, encoding="utf-8")
+    return conf
+
+
+def _system_socket_paths() -> list[Path]:
+    """Sockets of an already-running system PipeWire (real desktops)."""
+    candidates: list[Path] = []
+    xdg = os.environ.get("XDG_RUNTIME_DIR", "")
+    if xdg:
+        candidates.append(Path(xdg) / "pipewire-0")
+    if hasattr(os, "getuid"):
+        candidates.append(Path(f"/run/user/{os.getuid()}/pipewire-0"))
+    ours = runtime_dir() / "pipewire-0"
+    return [c for c in candidates if c != ours]
 
 
 def pw_env() -> dict[str, str]:
@@ -94,15 +186,20 @@ def pw_env() -> dict[str, str]:
     }
 
 
-def _pw_packages() -> list[str]:
-    """Debian trixie package set for a headless user-space PipeWire."""
+def _pw_package_sets() -> list[tuple[str, list[str]]]:
+    """(purpose, acceptable names across distro generations).
+
+    ``libpipewire-0.3-0t64`` exists on noble/trixie+; Ubuntu 22.04 and
+    Debian 12 ship the same library as ``libpipewire-0.3-0``. The rest of
+    the names are stable everywhere.
+    """
     return [
-        "pipewire",
-        "pipewire-bin",
-        "libpipewire-0.3-0t64",
-        "libpipewire-0.3-modules",
-        "libpipewire-0.3-common",
-        "libspa-0.2-modules",
+        ("pipewire daemon", ["pipewire"]),
+        ("pipewire tools", ["pipewire-bin"]),
+        ("pipewire library", ["libpipewire-0.3-0t64", "libpipewire-0.3-0"]),
+        ("pipewire modules", ["libpipewire-0.3-modules"]),
+        ("spa modules", ["libspa-0.2-modules"]),
+        ("pipewire common", ["libpipewire-0.3-common"]),
     ]
 
 
@@ -111,12 +208,20 @@ def pipewire_status() -> dict[str, Any]:
     root = pw_root()
     installed = (root / "usr/bin/pipewire").is_file()
     socket = runtime_dir() / "pipewire-0"
+    daemon_running = socket.is_socket()
+    socket_source = "user-space"
+    if not daemon_running:
+        for sys_socket in _system_socket_paths():
+            if sys_socket.is_socket():
+                socket, daemon_running, socket_source = sys_socket, True, "system"
+                break
     return {
         "installed": installed,
         "version": _pw_version(root) if installed else None,
         "runtime_dir": str(runtime_dir()),
         "socket": str(socket),
-        "daemon_running": installed and socket.is_socket(),
+        "daemon_running": daemon_running,
+        "socket_source": socket_source,
     }
 
 
@@ -155,31 +260,69 @@ def _run(cmd: list[str], env: dict[str, str] | None = None, cwd: str | None = No
     return proc.stdout
 
 
+def _file_tail(path: Path, lines: int = 6) -> list[str]:
+    """Last non-empty lines of a log file (for error messages)."""
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return [ln.strip() for ln in content[-lines:] if ln.strip()]
+    except OSError:
+        return []
+
+
+def _download_pipewire_packages(scratch: Path) -> None:
+    """apt-get download with per-package name fallbacks (t64 ↔ legacy)."""
+    missing: list[str] = []
+    for purpose, names in _pw_package_sets():
+        ok = False
+        for name in names:
+            try:
+                proc = subprocess.run(
+                    ["apt-get", "download", name], cwd=str(scratch),
+                    capture_output=True, text=True, timeout=300)
+            except (subprocess.TimeoutExpired, OSError):
+                continue
+            if proc.returncode == 0 and any(scratch.glob(f"{name}_*.deb")):
+                ok = True
+                break
+        if not ok:
+            missing.append(f"{purpose} ({'/'.join(names)})")
+    if missing:
+        raise VCForgeError(
+            "apt-get download failed for: " + ", ".join(missing) +
+            " — run `apt-get update` first, or install system pipewire")
+
+
 def install_pipewire(progress: Callable[[float, str], None] | None = None) -> dict[str, Any]:
     """Install a user-space PipeWire (no root) and start a headless daemon.
 
-    A system-wide daemon whose socket is already reachable is used as-is.
-    Returns the status dict (same shape as ``pipewire_status()``).
+    An already-reachable system daemon (desktop) is used as-is. Extraction
+    is idempotent — an existing third_party/pipewire-root is reused instead
+    of re-downloading. Returns the status dict (same shape as
+    ``pipewire_status()``).
     """
     def _p(frac: float, msg: str) -> None:
         if progress is not None:
             progress(frac, msg)
 
-    socket = runtime_dir() / "pipewire-0"
-    if socket.is_socket():
-        _p(1.0, "system PipeWire socket already reachable")
-        return pipewire_status()
+    # 0) a reachable system daemon wins — no user-space copy needed
+    for sys_socket in _system_socket_paths():
+        if sys_socket.is_socket():
+            _p(1.0, f"system PipeWire socket already reachable ({sys_socket})")
+            return pipewire_status()
 
     root = pw_root()
-    root.mkdir(parents=True, exist_ok=True)
-    scratch = root.parent / "pipewire-debs"
-    scratch.mkdir(parents=True, exist_ok=True)
-    _p(0.05, "downloading pipewire packages (user-space, no root)")
-    _run(["apt-get", "download", *_pw_packages()], cwd=str(scratch), timeout=300)
-    _p(0.5, "extracting packages")
-    for deb in scratch.glob("*.deb"):
-        _run(["dpkg-deb", "-x", str(deb), str(root)], timeout=120)
-    shutil.rmtree(scratch, ignore_errors=True)
+    if not (root / "usr/bin/pipewire").is_file():
+        root.mkdir(parents=True, exist_ok=True)
+        scratch = root.parent / "pipewire-debs"
+        scratch.mkdir(parents=True, exist_ok=True)
+        _p(0.05, "downloading pipewire packages (user-space, no root)")
+        _download_pipewire_packages(scratch)
+        _p(0.5, "extracting packages")
+        for deb in scratch.glob("*.deb"):
+            _run(["dpkg-deb", "-x", str(deb), str(root)], timeout=120)
+        shutil.rmtree(scratch, ignore_errors=True)
+    else:
+        _p(0.45, "reusing extracted pipewire packages")
     _p(0.7, "starting headless PipeWire daemon")
     status = start_pipewire_daemon()
     _p(1.0, "PipeWire ready")
@@ -187,7 +330,13 @@ def install_pipewire(progress: Callable[[float, str], None] | None = None) -> di
 
 
 def start_pipewire_daemon() -> dict[str, Any]:
-    """Start the user-space PipeWire daemon headless (shipped minimal.conf)."""
+    """Start the user-space PipeWire daemon with the verified headless config.
+
+    The daemon's stdout/stderr are captured to logs/pipewire.log and its
+    tail is included in any error (the daemon used to swallow its stderr
+    and only report an opaque exit code). Its pid is recorded in
+    temp/pipewire.pid so ``stop_pipewire_daemon()`` can clean it up.
+    """
     root = pw_root()
     binary = root / "usr/bin/pipewire"
     if not binary.is_file():
@@ -197,21 +346,58 @@ def start_pipewire_daemon() -> dict[str, Any]:
     socket = runtime / "pipewire-0"
     if socket.is_socket():
         return pipewire_status()  # already up (survived previous start)
-    proc = subprocess.Popen(
-        [str(binary), "--config=minimal.conf"],
-        env={**os.environ, **pw_env()},
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
+    conf = pw_config_file()
+    log_file = get_paths().logs / "pipewire.log"
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(log_file, "ab") as log:
+        log.write(f"\n==== {time.strftime('%Y-%m-%d %H:%M:%S')} "
+                  f"starting pipewire (headless) ====\n".encode())
+        proc = subprocess.Popen(
+            [str(binary), f"--config={conf}"],
+            env={**os.environ, **pw_env()},
+            stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    pid_file = get_paths().temp / "pipewire.pid"
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    pid_file.write_text(str(proc.pid))
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         if socket.is_socket():
             logger.info("user-space PipeWire daemon pid=%s socket=%s", proc.pid, socket)
             return pipewire_status()
         if proc.poll() is not None:
-            raise VCForgeError(f"PipeWire daemon exited early (code {proc.returncode})")
+            tail = _file_tail(log_file, 6)
+            raise VCForgeError(
+                f"PipeWire daemon exited early (code {proc.returncode}): "
+                + (" | ".join(tail) if tail else "no output — see logs/pipewire.log"))
         time.sleep(0.05)
-    proc.kill()
-    raise VCForgeError("PipeWire daemon did not create its socket within 15s")
+    proc.terminate()
+    raise VCForgeError(
+        "PipeWire daemon did not create its socket within 15s — "
+        + (" | ".join(_file_tail(log_file, 6)) or "see logs/pipewire.log"))
+
+
+def stop_pipewire_daemon() -> bool:
+    """Stop the user-space PipeWire daemon started by ``start_pipewire_daemon``.
+
+    A system daemon is never touched (only the pid we spawned is killed).
+    Returns True when a process was terminated.
+    """
+    pid_file = get_paths().temp / "pipewire.pid"
+    try:
+        pid = int(pid_file.read_text().strip())
+    except (OSError, ValueError):
+        return False
+    stopped = False
+    try:
+        os.killpg(os.getpgid(pid), 15)
+        stopped = True
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+    pid_file.unlink(missing_ok=True)
+    (runtime_dir() / "pipewire-0").unlink(missing_ok=True)
+    return stopped
 
 
 # ====================================================================== #
@@ -489,17 +675,32 @@ class VCForgeService:
 
     # -- pipewire --------------------------------------------------------------
     def _setup_pipewire(self) -> None:
+        """Best-effort local audio layer — never fatal to the pipeline.
+
+        Forge is audio-optional by design: the browser streams audio over
+        WebSocket, so a headless server (Colab/containers) runs fine
+        WITHOUT PipeWire (the forge backend catches the device probe
+        failure and disables local audio I/O with a warning). We still try
+        to start it — real desktops gain local device support — but a
+        failure here must not kill the pipeline anymore. (The Colab log's
+        fatal "PipeWire daemon exited early (code 234)" came from here.)
+        """
         self.state = "pipewire"
-        self.step = "PipeWire audio server (user-space)"
+        self.step = "PipeWire audio server (user-space, best-effort)"
         self.progress = 0.46
 
         def _prog(frac: float, msg: str) -> None:
             self.progress = 0.46 + 0.09 * frac
             self._log(f"pipewire: {msg}")
 
-        status = install_pipewire(progress=_prog)
-        if not status.get("daemon_running"):
-            raise VCForgeError("PipeWire daemon is not running after setup")
+        try:
+            status = install_pipewire(progress=_prog)
+            if not status.get("daemon_running"):
+                raise VCForgeError("PipeWire daemon is not running after setup")
+        except VCForgeError as exc:
+            self._log(f"pipewire unavailable ({exc}) — continuing WITHOUT it; "
+                      "Forge serves audio over WebSocket only")
+            logger.warning("PipeWire setup skipped (forge continues headless): %s", exc)
         self.progress = 0.55
 
     # -- model download --------------------------------------------------------
@@ -576,7 +777,7 @@ class VCForgeService:
         log_file.parent.mkdir(parents=True, exist_ok=True)
         log = open(log_file, "ab")
         cmd = ["uv", "run", "--project", str(self.root / "backend"),
-               "python", str(self.root / "backend" / "main.py"),
+               "--no-dev", "python", str(self.root / "backend" / "main.py"),
                "--host", forge_host(), "--port", str(forge_port())]
         self._log("launching: " + " ".join(shlex.quote(c) for c in cmd))
         proc = subprocess.Popen(

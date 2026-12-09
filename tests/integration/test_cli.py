@@ -101,7 +101,7 @@ def test_model_list_empty_message(project_env):
 
 
 # --------------------------------------------------------------- v1.3.1 ----
-def _make_prepared_run(project_env, exp="prepared_exp", sr="40k", f0="rmvpe"):
+def _make_prepared_run(project_env, exp="prepared_exp", sr="48k", f0="rmvpe"):
     """A run with a prepared filelist + saved config (no checkpoints needed)."""
     from rvc_platform.training.run_config import TrainingRunConfig
 

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#fbf9f4">
-  <meta name="description" content="VoiceCall Audio Atelier — تسجيل الدخول إلى لوحة التحكم">
-  <title>تسجيل الدخول · VoiceCall Audio Atelier</title>
+  <meta name="description" content="VoiceCall Audio Atelier — الدخول إلى لوحة التحكم برمز الوصول">
+  <title>الدخول بالرمز · VoiceCall Audio Atelier</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -71,7 +71,7 @@
       background: var(--surface);
     }
     .login-card {
-      width: min(420px, 100%);
+      width: min(440px, 100%);
       display: flex;
       flex-direction: column;
       gap: var(--sp-5);
@@ -97,6 +97,21 @@
       color: var(--on-error-container);
     }
     .login-err.show { display: flex; }
+
+    .login-hint {
+      border: 1px dashed var(--outline-var);
+      border-radius: var(--r-md);
+      padding: var(--sp-3) var(--sp-4);
+      font-size: var(--fs-md);
+      color: var(--on-surface-var);
+      line-height: 1.8;
+    }
+    .login-hint code {
+      font-family: var(--font-mono);
+      direction: ltr;
+      display: inline-block;
+      font-size: 0.85em;
+    }
 
     .login-foot {
       border-top: 1px solid var(--outline-var);
@@ -130,8 +145,8 @@
 
       <div>
         <p class="le-kicker">مساحة العمل اليومية</p>
-        <h1 class="le-headline">استوديو المعالجة الصوتية — بجلسة واحدة آمنة</h1>
-        <p class="le-copy">سجّل الدخول مرة واحدة بمستخدم وكلمة مرور، وتبقى الجلسة مفتوحة ١٤ يومًا داخل لوحة التحكم. التوكن يُستخدم فقط عند الوصول من خارج اللوحة (سكربتات/نفق/CI).</p>
+        <h1 class="le-headline">استوديو المعالجة الصوتية — برمز واحد آمن</h1>
+        <p class="le-copy">ألصق رمز الوصول مرة واحدة، وتبقى الجلسة مفتوحة ١٤ يومًا داخل لوحة التحكم. نفس الرمز يعمل للوصول الخارجي (سكربتات، API، نفق عام) — بلا حسابات ولا كلمات مرور.</p>
       </div>
 
       <div class="le-wave">
@@ -199,32 +214,35 @@
         </div>
 
         <div>
-          <h1 class="login-title" id="form-title">تسجيل الدخول</h1>
-          <p class="login-sub" id="form-sub">أدخل بيانات حسابك للوصول إلى لوحة التحكم — تبقى الجلسة مفتوحة ١٤ يومًا.</p>
+          <h1 class="login-title" id="form-title">الدخول برمز الوصول</h1>
+          <p class="login-sub" id="form-sub">ألصق رمز الوصول للوصول إلى لوحة التحكم — تبقى الجلسة مفتوحة ١٤ يومًا.</p>
         </div>
 
         <div class="login-err" id="login-err" role="alert"></div>
 
         <form class="login-form" id="login-form" autocomplete="on" novalidate>
           <div class="field">
-            <label for="username">اسم المستخدم</label>
-            <input id="username" name="username" type="text" required minlength="3" maxlength="32"
-                   autocomplete="username" autocapitalize="none" spellcheck="false" dir="auto">
-          </div>
-          <div class="field">
-            <label for="password">كلمة المرور</label>
-            <input id="password" name="password" type="password" required minlength="8" maxlength="256"
-                   autocomplete="current-password">
-            <button class="btn ghost xs pw-toggle" type="button" id="pw-toggle" aria-label="إظهار كلمة المرور">إظهار</button>
+            <label for="token">رمز الوصول</label>
+            <input id="token" name="token" type="password" required minlength="8" maxlength="512"
+                   autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr"
+                   placeholder="MdD-… / (من logs/auth.token)">
+            <button class="btn ghost xs pw-toggle" type="button" id="pw-toggle" aria-label="إظهار الرمز">إظهار</button>
           </div>
           <button class="btn primary block" type="submit" id="submit-btn" style="min-height:48px">
             <span id="submit-label">دخول</span>
           </button>
         </form>
 
+        <div class="login-hint">
+          من أين أحصل على الرمز؟<br>
+          • خادم محلي: الملف <code>logs/auth.token</code> بجوار المشروع.<br>
+          • Google Colab: الصندوق المعروض في خلية التشغيل (مفتاح دخول الواجهة).<br>
+          • أو ما ضُبط في متغير البيئة <code>RVC_AUTH_TOKEN</code>.
+        </div>
+
         <div class="login-foot">
-          <div><span class="dot"></span> المصادقة داخل اللوحة عبر جلسة مستخدم — بدون توكن.</div>
-          <div>التوكن يُستخدم فقط للوصول من خارج اللوحة (سكربتات، API، نفق عام).</div>
+          <div><span class="dot"></span> المصادقة برمز واحد للوحة التحكم والوصول الخارجي معًا.</div>
+          <div>تغيير الرمز يُنهي جميع الجلسات المفتوحة فورًا.</div>
           <div id="server-state" class="mono" style="margin-top:8px">—</div>
         </div>
       </div>
@@ -232,41 +250,44 @@
   </div>
 
   <script type="module">
-    /* login.js — منطق الدخول/الإعداد الأول
-       - يفحص /api/auth/status: إن لا يوجد حسابات → نمط "إعداد أول حساب"
-       - POST login أو setup → كوكي vc_session → توجيه إلى /dashboard
+    /* login.js — الدخول بالرمز (توكن فقط — لا حسابات)
+       - يفحص /api/auth/status: مصادقة معطّلة أو جلسة قائمة → توجيه مباشر
+       - POST /api/auth/login {token} → كوكي vc_session + تخزين الرمز محليًا
+         (localStorage.ivs_token) ليعمل Bearer و ?token= في كل الصفحات
        - رسائل خطأ واضحة + حالة الخادم في التذييل
     */
     const $ = (id) => document.getElementById(id);
     const qs = new URLSearchParams(location.search);
     const next = qs.get("next") || "/dashboard";
+    const TOKEN_KEY = "ivs_token";
 
-    const state = { mode: "login" };
+    function saveToken(v) {
+      try {
+        if (v) localStorage.setItem(TOKEN_KEY, v);
+        else localStorage.removeItem(TOKEN_KEY);
+      } catch { /* ignore */ }
+    }
 
     async function refreshStatus() {
       try {
         const r = await fetch("/api/auth/status");
         const s = await r.json();
-        if (s.needs_setup) {
-          state.mode = "setup";
-          $("form-title").textContent = "إنشاء الحساب الأول";
-          $("form-sub").textContent = "لا يوجد حساب بعد — أنشئ مستخدمًا وكلمة مرور (٨ أحرف على الأقل). تُحفظ محليًا فقط.";
-          $("submit-label").textContent = "إنشاء ودخول";
-          $("username").setAttribute("autocomplete", "username");
-          $("password").setAttribute("autocomplete", "new-password");
-        } else if (s.logged_in) {
+        if (!s.token_auth_enabled) {
+          location.replace(next); // لا مصادقة — دخول مباشر
+          return;
+        }
+        if (s.logged_in) {
           location.replace(next);
           return;
         }
-        $("server-state").textContent =
-          s.accounts > 0 ? `الحسابات: ${s.accounts} · الخادم متصل` : "الخادم متصل — لا حسابات بعد";
+        $("server-state").textContent = "الخادم متصل — بانتظار رمز الوصول";
       } catch {
         $("server-state").textContent = "تعذر الوصول إلى الخادم المحلي";
       }
     }
 
     $("pw-toggle").addEventListener("click", () => {
-      const pw = $("password");
+      const pw = $("token");
       const show = pw.type === "password";
       pw.type = show ? "text" : "password";
       $("pw-toggle").textContent = show ? "إخفاء" : "إظهار";
@@ -276,34 +297,32 @@
       ev.preventDefault();
       const err = $("login-err");
       err.classList.remove("show");
-      const username = $("username").value.trim();
-      const password = $("password").value;
-      if (username.length < 3) { err.textContent = "اسم المستخدم: ٣ أحرف على الأقل"; err.classList.add("show"); return; }
-      if (password.length < 8) { err.textContent = "كلمة المرور: ٨ أحرف على الأقل"; err.classList.add("show"); return; }
+      const token = $("token").value.trim();
+      if (token.length < 8) { err.textContent = "الرمز قصير جدًا — تحقق منه وأعد اللصق"; err.classList.add("show"); return; }
 
       const btn = $("submit-btn");
       btn.disabled = true;
-      const oldLabel = $("submit-label").textContent;
       $("submit-label").textContent = "…";
       try {
-        const r = await fetch(`/api/auth/${state.mode === "setup" ? "setup" : "login"}`, {
+        const r = await fetch("/api/auth/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, password }),
+          body: JSON.stringify({ token }),
         });
         const data = await r.json();
         if (r.ok && data.ok) {
+          saveToken(token); // ليعمل Bearer/?token= في بقية الصفحات
           location.replace(next);
           return;
         }
-        err.textContent = data.detail || "فشل تسجيل الدخول";
+        err.textContent = data.detail || "رمز غير صحيح";
         err.classList.add("show");
       } catch (e) {
         err.textContent = "تعذر الاتصال بالخادم: " + e.message;
         err.classList.add("show");
       } finally {
         btn.disabled = false;
-        $("submit-label").textContent = state.mode === "setup" ? "إنشاء ودخول" : oldLabel;
+        $("submit-label").textContent = "دخول";
       }
     });
 

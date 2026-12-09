@@ -11,12 +11,19 @@ from fastapi.testclient import TestClient
 
 
 @pytest.fixture()
-def client(project_env):
+def client(project_env, tmp_path, monkeypatch):
+    # unique runtime dir + no system-socket detection → hermetic tests
+    # (a real desktop PipeWire must not leak into the asserts), and the
+    # pipewire endpoint test leaves no daemon behind
+    monkeypatch.setenv("VC_FORGE_RUNTIME_DIR", str(tmp_path / "xdgh"))
+    from rvc_platform.application import vcforge_service as _vs
+    monkeypatch.setattr(_vs, "_system_socket_paths", lambda: [])
     from rvc_platform.api.app import create_app
 
     app = create_app()
     with TestClient(app) as test_client:
         yield test_client
+    _vs.stop_pipewire_daemon()
 
 
 # ------------------------------------------------------------------ status

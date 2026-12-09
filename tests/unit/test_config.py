@@ -15,7 +15,7 @@ def test_defaults_validate():
     assert cfg.server.port == 8320
     assert cfg.engine.f0_method == "rmvpe"
     assert cfg.realtime.block_ms == 160
-    assert cfg.training.sample_rate == "40k"
+    assert cfg.training.sample_rate == "48k"  # official v2 rate (40k+v2 غير رسمي)
 
 
 def test_layered_yaml_overrides(project_env, tmp_path):

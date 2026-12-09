@@ -77,7 +77,9 @@ class RealtimeConfig(BaseModel):
 
 
 class TrainingDefaults(BaseModel):
-    sample_rate: Literal["32k", "40k", "48k"] = "40k"
+    # 48k default: official RVC ships v2 templates for 32k/48k only — the old
+    # 40k default combined with version="v2" was an invalid training combo.
+    sample_rate: Literal["32k", "40k", "48k"] = "48k"
     version: Literal["v1", "v2"] = "v2"
     f0: bool = True
     f0_method: Literal["rmvpe", "fcpe", "pm"] = "rmvpe"

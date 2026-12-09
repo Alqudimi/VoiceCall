@@ -8,15 +8,38 @@
 ## 1. الأساسيات والمصادقة
 
 - **النقل:** HTTP/JSON (وWebSocket للبث — القسم 6).
-- **المصادقة (Bearer):** معطلة افتراضيًا على localhost. عند تفعيلها يتطلب كل مسار
-  `/api/*` (عدا `/api/health`) الترويسة `Authorization: Bearer <token>`.
+- **المصادقة (رمز واحد — توكن):** معطلة افتراضيًا على localhost. عند تفعيلها
+  يتطلب كل مسار `/api/*` (عدا `/api/health` و`/api/auth/*`) إثبات ملكية
+  الرمز بإحدى طريقتين:
+  - **كوكي الجلسة** — ألصق الرمز مرة واحدة في صفحة الدخول `/login`؛ يستجيب
+    الخادم بكوكي `vc_session` موقّع (14 يومًا، مرتبط ببصمة المتصفح وبالتوكن
+    نفسه — تغيير التوكن يُنهي كل الجلسات فورًا).
+  - **التوكن مباشرة** — `Authorization: Bearer <token>` أو `?token=` للمتصفح
+    الأولي (EventSource/audio) وللسكربتات والوصول الخارجي.
 - **تفعيل تلقائي:** عند نجاح `POST /api/tunnel/start` تصبح المصادقة **إلزامية**
   فورًا على كل الـAPI (رسالة الاستجابة تذكّرك).
-- **التوكن:** إن لم يُضبط `server.auth_token` يُولَّد ويُكتب في `logs/auth.token`.
-- **الاستثناء الدائم:** `GET /api/health`.
+- **التوكن:** إن لم يُضبط `server.auth_token` / `RVC_AUTH_TOKEN` يُولَّد ويُكتب
+  في `logs/auth.token` (وفي خلية Colab يُطبع في صندوق «مفتاح دخول الواجهة»).
+- **الاستثناء الدائم:** `GET /api/health` ومسارات `/api/auth/*`.
 - **أكواد الأخطاء:** `400` طلب/بيانات غير صالحة، `401` توكن مفقود/خاطئ، `404`
   غير موجود، `409` تعارض (مثل: لا نموذج محمّل)، `422` ملف صوت/نموذج غير صالح،
   `502` فشل النفق.
+
+### مصادقة اللوحة — `POST /api/auth/login`
+
+```bash
+# الدخول بالرمز → كوكي vc_session (14 يومًا)
+curl -s -c cookies.txt -X POST $API/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d "{\"token\": \"$TOKEN\"}"
+# {"ok": true, "logged_in": true}
+
+# GET /api/auth/status → حالة الجلسة (logged_in / token_auth_enabled / mode)
+curl -s $API/api/auth/status
+# POST /api/auth/logout → حذف الكوكي
+```
+
+لا يوجد «حساب مستخدم» ولا كلمة مرور إطلاقًا — الرمز هو الاعتماد الوحيد.
 
 كل الأمثلة تفترض:
 
@@ -689,8 +712,8 @@ curl -s "$API/api/tunnel/logs?lines=40"
 الإعداد المُدمَج بعد كل الطبقات، **مع تمويه الأسرار** (أي مفتاح يحوي
 token/password/secret يستبدل بعلامة). قراءة فقط.
 
-### تحقق الرمز — `GET /api/auth/whoami`
-`{"auth_enabled": bool, "authenticated": true, "mode": "open"|"token"}`.
+### حالة المصادقة — `GET /api/auth/status`
+`{"logged_in": bool, "token_auth_enabled": bool, "mode": "token"}` — عامة دائمًا.
 
 ### السجل المُرقّم — `GET /api/convert/history/paged?limit&offset&search&sort`
 `sort`: `recent|oldest|slowest|fastest|longest|shortest`. يعيد

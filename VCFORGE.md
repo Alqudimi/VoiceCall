@@ -15,7 +15,7 @@
 |---|---|
 | الاستنساخ | `git clone --depth 1` لمستودع vcclient-forge |
 | التثبيت | `uv sync --project backend --extra standard` على Python 3.14 |
-| الصوت | تثبيت + تشغيل PipeWire في user-space (بدون root) |
+| الصوت | تثبيت + تشغيل PipeWire في user-space (بدون root) — **اختيارية**: الخادم يعمل بلا أجهزة صوت لأن الصوت يصل عبر WebSocket من المتصفح |
 | النموذج | تنزيل `.pth`+`.index` من HuggingFace عبر `RVC_HF_*` |
 | الاستيراد | POST multipart إلى Forge — تحويل ONNX داخليًا |
 | الخادم | `uv run python backend/main.py --port 18888` |
@@ -124,4 +124,5 @@ rvc-platform vcforge verify       # فحص REST
 | WS يُغلق بـ 4502 | Forge رفض المصافحة — ابدأ الجلسة أولًا |
 | 409 إعادة بناء | حقل مقفل تغيّر — أوقف وابدأ الجلسة |
 | صوت متقطع | زد `chunk_sec` أو استخدم GPU |
-| PipeWire متوقف | تبويب الخادم → زر PipeWire (user-space) |
+| PipeWire متوقف | تبويب الخادم → زر PipeWire (user-space) — أو تجاهله: الخادم يعمل بلا أجهزة صوت محلية (الصوت عبر WebSocket) |
+| `PipeWire daemon exited early (code 234)` | أُصلح جذريًا: الضبط المرفق (`vcforge-pipewire.conf`) لا يفرض مراقب ALSA على `hw:0` ولا يفشل بغياب كرت الصوت (سبب الخروج 234 في Ubuntu 24.04/hotless). سجل الخادم الفعلي الآن يُلتقط في `logs/pipewire.log` ويظهر ضمن رسالة الخطأ، وفشل الخطوة لا يوقف الأنبوب |
