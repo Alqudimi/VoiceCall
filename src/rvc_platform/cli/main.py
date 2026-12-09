@@ -55,11 +55,22 @@ def _port_open(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def _api(port: int, path: str = "/api/system") -> dict | None:
+def _auth_headers() -> dict[str, str]:
+    """Bearer headers when an auth token is configured (Colab sets RVC_AUTH_TOKEN)."""
+    import os
+
+    token = os.environ.get("RVC_AUTH_TOKEN", "")
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def _api(port: int, path: str = "/api/system", method: str = "GET") -> dict | None:
     try:
         import httpx
 
-        resp = httpx.get(f"http://127.0.0.1:{port}{path}", timeout=5.0)
+        resp = httpx.request(
+            method, f"http://127.0.0.1:{port}{path}",
+            timeout=5.0, headers=_auth_headers(),
+        )
         return resp.json() if resp.status_code < 500 else None
     except Exception:
         return None
@@ -1052,7 +1063,7 @@ def _start_tunnel_via_api(port: int):
 
     # let the app come up before poking the API
     _wait_for_server(port)
-    result = _api(port, "/api/tunnel/start")
+    result = _api(port, "/api/tunnel/start", method="POST")
     stop_evt = threading.Event()
 
     def _monitor():
@@ -1112,7 +1123,7 @@ def _stop_tunnel(port: int | None = None) -> bool:
     port = port or get_config().server.port
     stopped = False
     if _port_open(port):
-        result = _api(port, "/api/tunnel/stop")
+        result = _api(port, "/api/tunnel/stop", method="POST")
         if result is not None:
             stopped = True
     pid_file = get_paths().temp / "tunnel.pid"
