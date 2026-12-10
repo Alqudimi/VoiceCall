@@ -30,6 +30,7 @@ export const PAGES = [
   { id: "analytics", ar: "مركز التحليلات", en: "Analytics", ico: "chart", group: 0 },
   { id: "monitor", ar: "مراقب النظام", en: "System Monitor", ico: "monitor", group: 0 },
   { id: "models", ar: "النماذج", en: "Models", ico: "layers", group: 1 },
+  { id: "modelhub", ar: "متجر وتنزيل النماذج", en: "Model Hub", ico: "download", group: 1 },
   { id: "evaluate", ar: "تقييم النماذج", en: "Model Evaluation", ico: "target", group: 1 },
   { id: "convert", ar: "تحويل الملفات", en: "Convert Files", ico: "wave", group: 1 },
   { id: "batch", ar: "التحويل الدفعي", en: "Batch Convert", ico: "list", group: 1 },
@@ -92,7 +93,7 @@ function buildBottomNav(pageId) {
 
   const TABS = [
     { id: "overview", ar: "الرئيسية", en: "Overview", ico: "gauge", match: ["dashboard", "analytics", "monitor"] },
-    { id: "studio", ar: "الاستوديو", en: "Studio", ico: "mic", match: ["models", "evaluate", "convert", "batch", "history", "realtime", "forgestream"] },
+    { id: "studio", ar: "الاستوديو", en: "Studio", ico: "mic", match: ["models", "modelhub", "evaluate", "convert", "batch", "history", "realtime", "forgestream"] },
     { id: "intelligence", ar: "الذكاء", en: "Intelligence", ico: "brain", match: ["optimizer", "sessions"] },
     { id: "system", ar: "النظام", en: "System", ico: "settings", match: ["vcforge", "training", "hf", "settings", "guide"] },
   ];

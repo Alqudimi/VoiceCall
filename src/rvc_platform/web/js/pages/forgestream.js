@@ -16,7 +16,7 @@
 import { S } from "../core/i18n.js";
 import { initShell } from "../core/shell.js";
 import {
-  API_BASE, get, post, del, getToken, setUnloadGuard,
+  API_BASE, bus, get, post, del, getToken, setUnloadGuard,
 } from "../core/api.js";
 import {
   el, icon, qs, clear, clamp, fmtNum, fmtMs,
@@ -149,6 +149,7 @@ const settings = {
   monitor: saved.monitor === true,
   pttMode: saved.pttMode === true,
   autoReconnect: saved.autoReconnect !== false,
+  _hubSyncedAt: Number(saved._hubSyncedAt || 0),
 };
 
 function persistSettings() {
@@ -369,7 +370,16 @@ function buildControlsCard() {
 
     el("div", { class: "form-grid" }, [
       el("div", { class: "field" }, [
-        el("label", { for: "fs-model" }, [S("نموذج Forge (ONNX)", "Forge model (ONNX)")]),
+        el("div", { class: "row between", style: "gap:6px" }, [
+          el("label", { for: "fs-model" }, [S("نموذج Forge (ONNX)", "Forge model (ONNX)")]),
+          el("div", { class: "row tight" }, [
+            el("button", {
+              class: "btn ghost xs", type: "button", id: "fs-model-refresh",
+              title: S("تحديث نماذج Forge", "Refresh Forge models"),
+            }, [icon("refresh", 12)]),
+            el("a", { class: "btn ghost xs", href: "/modelhub" }, [icon("download", 12), S("تنزيل نماذج", "Model Hub")]),
+          ]),
+        ]),
         el("select", { class: "select", id: "fs-model" }, [
           el("option", { value: "" }, [S("جارٍ جلب النماذج…", "Loading models…")]),
         ]),
@@ -1774,11 +1784,50 @@ function syncFromForgeIfClean() {
 wireControls();
 const offDev = wireDeviceSelectors();
 
+async function syncForgeModelsFromServer(preferredModelId = null) {
+  await Promise.allSettled([loadModels(), loadForgeSettings()]);
+  if (preferredModelId && state.models.some((m) => m.id === preferredModelId)) {
+    settings.model_id = preferredModelId;
+    settings._hubSyncedAt = Date.now() / 1000;
+    persistSettings();
+  }
+  renderModelsSelect();
+  checkRebuildNeeded();
+}
+
+const fsModelRefresh = qs("#fs-model-refresh");
+if (fsModelRefresh) {
+  fsModelRefresh.addEventListener("click", async () => {
+    setBusy(fsModelRefresh, true);
+    try {
+      await syncForgeModelsFromServer(null);
+      toast(S("تم تحديث قائمة نماذج Forge.", "Forge models refreshed."), "ok");
+    } finally {
+      setBusy(fsModelRefresh, false);
+    }
+  });
+}
+
+const offModelsUpdated = bus.on("models.updated", async (evt) => {
+  if (!state.forgeUp) return;
+  await syncForgeModelsFromServer(evt?.forge_model_id || null);
+  if (evt?.forge_model_id) {
+    toast(S(`تم دمج النموذج "${evt.model_name || ""}" في Forge وتحديده.`, `Model "${evt.model_name || ""}" integrated & selected in Forge.`), "ok");
+  }
+});
+
 try {
-  const unit = await get("/vcforge/status");
+  const [unitRes, hubRes] = await Promise.allSettled([get("/vcforge/status"), get("/model-hub/status")]);
+  const unit = unitRes.status === "fulfilled" ? unitRes.value : {};
+  const hub = hubRes.status === "fulfilled" ? hubRes.value : null;
   state.forgeUp = Boolean(unit.forge?.running);
   if (state.forgeUp) {
     await Promise.allSettled([loadModels(), loadComputeDevices(), loadForgeSettings(), loadSession()]);
+    if (hub?.forge_default_model_id && Number(hub.forge_activated_at || 0) > Number(settings._hubSyncedAt || 0)) {
+      settings.model_id = hub.forge_default_model_id;
+      settings._hubSyncedAt = Number(hub.forge_activated_at);
+      persistSettings();
+    }
     renderModelsSelect();
     renderComputeSelect();
     syncFromForgeIfClean();
@@ -1790,6 +1839,7 @@ renderStatusCard();
 checkRebuildNeeded();
 
 window.addEventListener("pagehide", () => {
+  offModelsUpdated();
   offDev?.();
   stopStream();
 }, { once: true });

@@ -19,6 +19,7 @@ from rvc_platform.api.routes import (
     auth as auth_routes,
     conversion,
     huggingface,
+    model_hub,
     models,
     optimizer,
     realtime,
@@ -32,6 +33,7 @@ from rvc_platform.application.conversion_service import ConversionService
 from rvc_platform.application.hf_model_service import HuggingFaceModelService
 from rvc_platform.application.hf_unit import HFUnit
 from rvc_platform.application.metrics import MetricsCollector
+from rvc_platform.application.model_hub_service import ModelHubService
 from rvc_platform.application.model_service import ModelService
 from rvc_platform.application.realtime_service import RealtimeService
 from rvc_platform.application.system_service import SystemService
@@ -206,6 +208,9 @@ def create_app() -> FastAPI:
     # wires a user-space PipeWire for it, imports the HF voice model into
     # its ONNX catalog and manages its lifecycle — all env-var driven.
     vcforge_service = VCForgeService()
+    model_hub_service = ModelHubService(
+        model_service, repository, vcforge_service=vcforge_service,
+    )
     conversion_service = ConversionService(
         inference_engine, audio_engine, config.conversion,
         engine_cfg=config.engine,               # f0_method default knob
@@ -296,6 +301,7 @@ def create_app() -> FastAPI:
         "huggingface": hf_model_service,
         "hf_unit": hf_unit,
         "vcforge": vcforge_service,
+        "model_hub": model_hub_service,
         "conversion": conversion_service,
         "training": training_service,
         "optimizer": optimizer_service,
@@ -330,6 +336,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_routes.router)
     app.include_router(huggingface.router)
     app.include_router(models.router)
+    app.include_router(model_hub.router)
     app.include_router(conversion.router)
     app.include_router(training.router)
     app.include_router(optimizer.router)
@@ -347,7 +354,7 @@ def create_app() -> FastAPI:
         # تُسجَّل بعد كل مسارات /api وم Mount الـ static فلا تتعارض معها.
         dashboard_pages = frozenset({
             "login",
-            "dashboard", "analytics", "monitor", "models", "evaluate",
+            "dashboard", "analytics", "monitor", "models", "modelhub", "evaluate",
             "convert", "batch", "history", "realtime", "optimizer",
             "sessions", "training", "hf", "settings", "guide",
             "vcforge", "forgestream",

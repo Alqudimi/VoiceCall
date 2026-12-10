@@ -22,7 +22,7 @@
 import { S } from "../core/i18n.js";
 import { initShell } from "../core/shell.js";
 import {
-  get, post, del, openRealtimeWS, setUnloadGuard, f0MethodSelect, ENGINE_LABELS,
+  bus, get, post, del, openRealtimeWS, setUnloadGuard, f0MethodSelect, ENGINE_LABELS,
 } from "../core/api.js";
 import {
   el, icon, qs, clear, clamp, fmtNum, fmtMB, fmtMs,
@@ -361,7 +361,16 @@ function buildControlsCard() {
 
     el("div", { class: "form-grid" }, [
       el("div", { class: "field" }, [
-        el("label", { for: "rt-model" }, [S("النموذج (فهرس f0 فقط)", "Model (f0 index only)")]),
+        el("div", { class: "row between", style: "gap:6px" }, [
+          el("label", { for: "rt-model" }, [S("النموذج (فهرس f0 فقط)", "Model (f0 index only)")]),
+          el("div", { class: "row tight" }, [
+            el("button", {
+              class: "btn ghost xs", type: "button", id: "rt-model-refresh",
+              title: S("تحديث قائمة النماذج", "Refresh models"),
+            }, [icon("refresh", 12)]),
+            el("a", { class: "btn ghost xs", href: "/modelhub" }, [icon("download", 12), S("تنزيل نماذج", "Model Hub")]),
+          ]),
+        ]),
         el("select", { class: "select", id: "rt-model" }, [
           el("option", { value: "" }, [S("جارٍ جلب النماذج…", "Loading models…")]),
         ]),
@@ -667,10 +676,32 @@ ui.btnStart.addEventListener("click", () => {
 ui.btnTest.addEventListener("click", () => testSpeaker(state, ui));
 
 /* تحميل البيانات الأولية: نماذج + معلومات الخادم + حالة HuggingFace */
+const rtModelRefreshBtn = qs("#rt-model-refresh");
+if (rtModelRefreshBtn) {
+  rtModelRefreshBtn.addEventListener("click", async () => {
+    setBusy(rtModelRefreshBtn, true);
+    try {
+      await refreshModels(state, ui);
+      toast(S("تم تحديث قائمة النماذج.", "Models list refreshed."), "ok");
+    } finally {
+      setBusy(rtModelRefreshBtn, false);
+    }
+  });
+}
+
+const offModelsUpdated = bus.on("models.updated", async (evt) => {
+  await refreshModels(state, ui);
+  if (evt?.system_loaded && evt?.model_name && state.models.some((m) => m.name === evt.model_name)) {
+    ui.model.value = evt.model_name;
+    ui.btnStart.disabled = state.models.length === 0;
+  }
+});
+
 await loadAll(state, ui);
 
 /* تنظيف كامل عند مغادرة الصفحة (MPA) */
 window.addEventListener("pagehide", () => {
+  offModelsUpdated();
   if (offDeviceChange) offDeviceChange();
   if (state.hfTimer) { clearInterval(state.hfTimer); state.hfTimer = null; }
   if (state.reconnect.timer) { clearTimeout(state.reconnect.timer); state.reconnect.timer = null; }
@@ -735,7 +766,10 @@ async function loadAll(state, ui) {
   }
 
   if (state.hf && !state.modelTouched) {
-    const preferred = state.hf.default_model;
+    const activeLoaded = state.info?.loaded_model?.name;
+    const preferred = (activeLoaded && state.models.some((m) => m.name === activeLoaded))
+      ? activeLoaded
+      : state.hf.default_model;
     if (preferred && state.models.some((m) => m.name === preferred)) ui.model.value = preferred;
   }
 
@@ -758,9 +792,9 @@ function fillModelSelect(state, ui) {
   for (const m of state.models) {
     ui.model.append(el("option", { value: m.name }, [`${m.name} · ${Math.round(m.sample_rate / 1000)} kHz`]));
   }
-  const preferred = (state.hf && state.hf.default_model)
+  const preferred = state.info?.loaded_model?.name
     || state.info?.default_model
-    || state.info?.loaded_model?.name;
+    || (state.hf && state.hf.default_model);
   ui.model.value = (preferred && state.models.some((m) => m.name === preferred))
     ? preferred
     : state.models[0].name;

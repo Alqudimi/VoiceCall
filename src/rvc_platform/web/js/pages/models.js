@@ -38,6 +38,7 @@ root.append(
     ]),
     el("div", { class: "page-actions" }, [
       countBadge,
+      el("a", { class: "btn primary sm", href: "/modelhub" }, [icon("download", 14), S("تنزيل نماذج من مستودع", "Model Hub")]),
       el("a", { class: "btn ghost sm", href: "/evaluate" }, [icon("target", 14), S("تقييم نموذج", "Evaluate a model")]),
     ]),
   ]),
@@ -444,7 +445,35 @@ function actionsCell(m) {
     } finally { setBusy(btnDelete, false); }
   });
 
-  wrap.append(btnLoad, btnDetails, btnDownload, btnIndex, btnDelete);
+  const btnForge = el("button", {
+    class: "btn ghost xs", type: "button",
+    title: S("تفعيل في البث اللحظي ودمج في VCClient Forge", "Activate in Realtime & import into Forge"),
+  }, [icon("flame", 13), S("دمج مع Forge", "Integrate Forge")]);
+  btnForge.addEventListener("click", async () => {
+    setBusy(btnForge, true, S("جارٍ الدمج…", "Integrating…"));
+    try {
+      const res = await post("/model-hub/integrate", {
+        model_name: m.name,
+        activate_system: true,
+        integrate_forge: true,
+        activate_forge: true,
+      });
+      if (res?.started) {
+        toast(
+          S(`بدأ دمج "${m.name}" في النظام و Forge — تابع الشريط في متجر النماذج أو انتظر لحظات.`,
+            `Started integrating "${m.name}" into System & Forge.`),
+          "ok",
+          { actionText: S("عرض التقدم", "View progress"), onAction: () => { location.href = "/modelhub"; } },
+        );
+      } else {
+        toast(res?.message || S("توجد مهمة دمج نشطة حاليًا.", "An integration job is already running."), "warn");
+      }
+    } catch (err) {
+      toast(err.message, "error", 9000);
+    } finally { setBusy(btnForge, false); }
+  });
+
+  wrap.append(btnLoad, btnForge, btnDetails, btnDownload, btnIndex, btnDelete);
   return wrap;
 }
 
@@ -508,9 +537,13 @@ async function toggleDetails(name) {
 const offSystem = bus.on("system", (system) => {
   renderLoaded(system?.loaded_model || null, system);
 });
+const offModels = bus.on("models.updated", () => {
+  Promise.allSettled([refreshLoaded(), refreshList()]);
+});
 
 window.addEventListener("pagehide", () => {
   offSystem();
+  offModels();
 }, { once: true });
 
 /* التحميل الأولي */

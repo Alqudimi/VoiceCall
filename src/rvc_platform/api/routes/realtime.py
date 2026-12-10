@@ -43,6 +43,8 @@ def info(request: Request):
         hf_status = hf.status()
         default_model = hf_status["default_model"]
         recommended = hf_status["recommended"]
+    if loaded is not None and loaded.f0:
+        default_model = loaded.name
     return {
         "available": loaded is not None and loaded.f0,
         "block_ms": cfg.block_ms,

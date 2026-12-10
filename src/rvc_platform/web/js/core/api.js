@@ -281,7 +281,7 @@ export function setUnloadGuard(reason = "") {
 
 /* ------------------------------ بث SSE ------------------------------ */
 
-const SSE_EVENTS = ["hello", "system", "training", "optimizer", "hf", "assets", "tunnel", "metrics", "system.metrics", "hf.unit.job"];
+const SSE_EVENTS = ["hello", "system", "training", "optimizer", "hf", "assets", "tunnel", "metrics", "system.metrics", "hf.unit.job", "modelhub.job", "models.updated"];
 let sseState = { connected: false };
 let sseHandle = null;
 
