@@ -75,21 +75,21 @@ const LIVE_SLIDERS = [
   {
     key: "input_gain", id: "ingain",
     label: S("كسب الإدخال (الميكروفون)", "Input Gain"), latin: "0.1…5.0×",
-    min: 0.1, max: 5.0, step: 0.05, def: 1.0,
+    min: 0.1, max: 5.0, step: 0.05, def: 1.8,
     fmt: (v) => `${Number(v).toFixed(2)}×`,
     hint: S(
-      "تضخيم إشارة الميكروفون قبل دخولها لخادم Forge — مفيد للميكروفونات الهادئة.",
-      "Amplify microphone input before sending to Forge — useful for quiet mics.",
+      "تضخيم إشارة الميكروفون فعليًا قبل دخولها لخادم Forge — يرفع قوة الاستنساخ ويمنع تقطّع الأصوات الهادئة.",
+      "Amplifies mic signal directly before Forge — strengthens cloning output and prevents quiet syllable dropouts.",
     ),
   },
   {
     key: "noise_gate", id: "gate",
     label: S("بوابة الضوضاء / الصمت", "Noise Gate · dB"), latin: "dB",
-    min: -70, max: -15, step: 1, def: -35,
+    min: -70, max: -15, step: 1, def: -52,
     fmt: (v) => `${Math.round(v)} dB`,
     hint: S(
-      "الأصوات الأهدأ من هذا المستوى تُحجب تلقائيًا لمنع التقاط الضوضاء المحيطة.",
-      "Audio quieter than this threshold is gated out automatically to block background noise.",
+      "الأصوات الأهدأ من هذا المستوى تُحجب تلقائيًا لمنع التقاط الضوضاء المحيطة (-52 dB موصى به لتفادي قص نهايات الكلمات).",
+      "Audio quieter than this threshold is gated out automatically (-52 dB recommended to avoid clipping word tails).",
     ),
   },
   {
@@ -133,9 +133,9 @@ const settings = {
   model_id: saved.model_id || "",
   pitch_shift: saved.pitch_shift ?? 0,
   index_ratio: saved.index_ratio ?? 0.88,
-  input_gain: saved.input_gain ?? 1.0,
-  output_gain: saved.output_gain ?? 1.0,
-  noise_gate: saved.noise_gate ?? -35,
+  input_gain: saved.input_gain ?? 1.8,
+  output_gain: saved.output_gain ?? 1.8,
+  noise_gate: saved.noise_gate ?? -52,
   enable_high_pass_filter: saved.enable_high_pass_filter !== false,
   high_pass_filter_cutoff: saved.high_pass_filter_cutoff ?? 100,
   enable_low_pass_filter: saved.enable_low_pass_filter !== false,
@@ -146,6 +146,7 @@ const settings = {
   compute_device_id: Number.isFinite(Number(saved.compute_device_id)) ? Number(saved.compute_device_id) : 0,
   pass_through: saved.pass_through === true,
   aec: saved.aec !== false,
+  browserNs: saved.browserNs === true,
   monitor: saved.monitor === true,
   pttMode: saved.pttMode === true,
   autoReconnect: saved.autoReconnect !== false,
@@ -182,6 +183,7 @@ const state = {
   workletUrl: null,
   analyserIn: null,
   analyserOut: null,
+  inGain: null,
   outGain: null,
   monGain: null,
   limiter: null,
@@ -507,8 +509,8 @@ function buildParamsCard() {
         el("label", { for: "fs-volume" }, [S("حجم الخرج", "Output gain"), " ", el("span", { class: "latin small muted" }, ["Output Gain"])]),
         el("span", { class: "slider-val", id: "fs-volume-val" }, [`${Math.round(settings.output_gain * 100)}%`]),
       ]),
-      el("input", { type: "range", id: "fs-volume", min: "0", max: "2", step: "0.05", value: String(settings.output_gain) }),
-      el("div", { class: "hint" }, [S("مستوى الصوت الخارج عبر المتصفح (مع مقيد قطع ناعم) + مزامنة Forge.", "Browser speaker output level (soft-limited) + Forge sync.")]),
+      el("input", { type: "range", id: "fs-volume", min: "0", max: "4", step: "0.05", value: String(settings.output_gain) }),
+      el("div", { class: "hint" }, [S("مستوى الصوت الخارج عبر المتصفح (حتى 400% مع تطبيع تلقائي للجهارة ومقيد ناعم لمنع التشويه).", "Browser output level (up to 400% with automatic loudness makeup + soft limiter).")]),
     ]),
     el("div", { class: "field" }, [
       el("label", { for: "fs-f0" }, [S("طريقة استخراج الطبقة (Pitch Estimator)", "Pitch estimator")]),
@@ -528,7 +530,11 @@ function buildParamsCard() {
     ]),
     el("label", { class: "check" }, [
       el("input", { type: "checkbox", id: "fs-aec", checked: settings.aec }),
-      ` ${S("عزل الصدى والأصوات البعيدة (AEC + Noise Suppression)", "Echo cancellation & noise suppression")}`,
+      ` ${S("عزل صدى السماعة (Echo Cancellation — موصى به عند استخدام مكبر)", "Echo cancellation (recommended when using speakers)")}`,
+    ]),
+    el("label", { class: "check" }, [
+      el("input", { type: "checkbox", id: "fs-ns", checked: settings.browserNs }),
+      ` ${S("كبت ضوضاء المتصفح (Noise Suppression — أوقفه إذا كان يقطّع الصوت الهادئ)", "Browser noise suppression (keep off if cutting quiet speech)")}`,
     ]),
     el("label", { class: "check" }, [
       el("input", { type: "checkbox", id: "fs-monitor", checked: settings.monitor }),
@@ -691,6 +697,7 @@ const ui = {
   hpfEn: qs("#fs-hpf-en"),
   lpfEn: qs("#fs-lpf-en"),
   aec: qs("#fs-aec"),
+  ns: qs("#fs-ns"),
   monitor: qs("#fs-monitor"),
   passThrough: qs("#fs-pass-through"),
   statusBox: qs("#fs-status-box"),
@@ -929,6 +936,9 @@ function wireControls() {
       if (from !== "slider") slider.value = String(v);
       if (from !== "num") num.value = String(v);
       val.textContent = p.fmt(v);
+      if (p.key === "input_gain" && state.inGain && state.audioCtx) {
+        state.inGain.gain.setTargetAtTime(clamp(v, 0.05, 5.0), state.audioCtx.currentTime, 0.01);
+      }
       persistSettings();
       if (from === "slider") scheduleLiveSync();
       else pushLiveSession();
@@ -996,6 +1006,14 @@ function wireControls() {
     if (state.running) toast(S("يُطبَّق تغيير عزل الصدى عند إعادة بدء البث.", "AEC change applies when restarting stream."), "info");
   });
 
+  if (ui.ns) {
+    ui.ns.addEventListener("change", () => {
+      settings.browserNs = ui.ns.checked;
+      persistSettings();
+      if (state.running) toast(S("يُطبَّق تغيير كبت الضوضاء عند إعادة بدء البث.", "Noise suppression change applies on stream restart."), "info");
+    });
+  }
+
   ui.monitor.addEventListener("change", () => {
     settings.monitor = ui.monitor.checked;
     persistSettings();
@@ -1020,14 +1038,17 @@ function wireControls() {
 
   ui.presetBest.addEventListener("click", () => {
     const rec = {
-      pitch_shift: 0, index_ratio: 0.88, input_gain: 1.0, output_gain: 1.0,
-      noise_gate: -36, high_pass_filter_cutoff: 100, low_pass_filter_cutoff: 12000,
+      pitch_shift: 0, index_ratio: 0.88, input_gain: 1.8, output_gain: 1.8,
+      noise_gate: -52, high_pass_filter_cutoff: 100, low_pass_filter_cutoff: 12000,
     };
     Object.entries(rec).forEach(([k, v]) => {
       if (k === "output_gain") {
         settings.output_gain = v;
         ui.volume.value = String(v);
-        ui.volumeVal.textContent = "100%";
+        ui.volumeVal.textContent = `${Math.round(v * 100)}%`;
+        if (state.outGain && state.audioCtx && !state.abHold && !state.abToggle) {
+          state.outGain.gain.setTargetAtTime(v, state.audioCtx.currentTime, 0.01);
+        }
       } else {
         setSliderValue(k, v);
       }
@@ -1186,9 +1207,9 @@ function toggleRecording() {
 
 function makeLimiter(ctx) {
   const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -6;
-  limiter.knee.value = 3;
-  limiter.ratio.value = 20;
+  limiter.threshold.value = -1.5;
+  limiter.knee.value = 6;
+  limiter.ratio.value = 12;
   limiter.attack.value = 0.003;
   limiter.release.value = 0.15;
   return limiter;
@@ -1272,7 +1293,7 @@ class ForgeCapture extends AudioWorkletProcessor {
     if (ch) {
       this._buf.push(new Float32Array(ch));
       this._samples += ch.length;
-      if (this._samples >= 1024) {
+      if (this._samples >= 4096) {
         const merged = new Float32Array(this._samples);
         let o = 0;
         for (const a of this._buf) { merged.set(a, o); o += a.length; }
@@ -1385,7 +1406,7 @@ async function startStream() {
     const audioConstraints = {
       channelCount: 1,
       echoCancellation: settings.aec,
-      noiseSuppression: settings.aec,
+      noiseSuppression: settings.browserNs,
       autoGainControl: false,
     };
     if (ui.micSelect.value) audioConstraints.deviceId = { exact: ui.micSelect.value };
@@ -1406,15 +1427,18 @@ async function startStream() {
     state.analyserOut = state.audioCtx.createAnalyser();
     state.analyserOut.fftSize = 1024;
 
+    state.inGain = state.audioCtx.createGain();
+    state.inGain.gain.value = clamp(Number(settings.input_gain) || 1.0, 0.05, 5.0);
     state.outGain = state.audioCtx.createGain();
     state.outGain.gain.value = (state.abHold || state.abToggle) ? 0 : settings.output_gain;
     state.monGain = state.audioCtx.createGain();
     state.monGain.gain.value = (state.abHold || state.abToggle || settings.monitor) ? 1 : 0;
     state.limiter = makeLimiter(state.audioCtx);
 
-    /* ربط المراقبة + مسار الخرج المحوّل إلى السماعة فعليًا */
-    state.sourceNode.connect(state.analyserIn);
-    state.sourceNode.connect(state.workletNode);
+    /* ربط كسب الدخل قبل المحلّل والـ Worklet + مسار الخرج المحوّل إلى السماعة فعليًا */
+    state.sourceNode.connect(state.inGain);
+    state.inGain.connect(state.analyserIn);
+    state.inGain.connect(state.workletNode);
     state.sourceNode.connect(state.monGain);
     state.monGain.connect(state.limiter);
     state.outGain.connect(state.analyserOut);
@@ -1501,7 +1525,8 @@ function openAudioWS() {
         return;
       }
       const f32 = new Float32Array(ev.data);
-      const sentAt = state.pendingChunkTimes.shift();
+      const sentAt = state.pendingChunkTimes.pop();
+      state.pendingChunkTimes.length = 0;
       if (sentAt) {
         const rtt = performance.now() - sentAt;
         state.cliHist.push(rtt);
@@ -1532,7 +1557,9 @@ function openStatusWS() {
       try {
         const payload = JSON.parse(ev.data);
         state.telemetry = payload?.data || payload || {};
-        const procMs = Number(state.telemetry.elapsed ?? state.telemetry.elapsed_ms ?? state.telemetry.process_ms);
+        const procMs = Number(
+          state.telemetry.elapsedTime ?? state.telemetry.elapsed ?? state.telemetry.elapsed_ms ?? state.telemetry.process_ms,
+        );
         if (Number.isFinite(procMs)) {
           const msVal = procMs < 10 ? procMs * 1000 : procMs;
           state.srvHist.push(msVal);
@@ -1561,30 +1588,76 @@ function scheduleReconnect() {
   }, delay);
 }
 
-function playConvertedChunk(f32) {
-  if (!state.audioCtx || !state.outGain) return;
-  const sr = state.session?.output_sample_rate || state.audioCtx.sampleRate;
-  playQueue.push({ data: f32, sr });
-  if (playQueue.length > 32) playQueue.splice(0, playQueue.length - 32);
-  const now = state.audioCtx.currentTime;
-  if (!playing) {
-    playing = true;
-    nextPlayTime = now + 0.05;
+let smoothMakeupGain = 1.0;
+
+function shapeOutputChunk(raw, sr, needsFadeIn) {
+  const out = new Float32Array(raw.length);
+  let sum = 0;
+  for (let i = 0; i < raw.length; i += 1) sum += raw[i] * raw[i];
+  const rms = Math.sqrt(sum / Math.max(1, raw.length));
+  /* رفع تلقائي لطيف عند انخفاض مستوى خام Forge (يحافظ على الصمت دون تضخيم الضوضاء) */
+  if (rms > 0.008) {
+    const targetGain = clamp(0.14 / rms, 1.0, 2.6);
+    smoothMakeupGain = 0.65 * smoothMakeupGain + 0.35 * targetGain;
+  } else {
+    smoothMakeupGain = 0.85 * smoothMakeupGain + 0.15 * 1.0;
   }
+  const g = smoothMakeupGain;
+  const fadeSamples = needsFadeIn ? Math.min(raw.length, Math.round(sr * 0.005)) : 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    let s = raw[i] * g;
+    if (s > 0.85 || s < -0.85) s = Math.tanh(s);
+    if (i < fadeSamples) s *= i / fadeSamples;
+    out[i] = s;
+  }
+  return out;
+}
+
+function playConvertedChunk(f32) {
+  if (!state.audioCtx || !state.outGain || !f32.length) return;
+  const sr = state.session?.output_sample_rate || state.audioCtx.sampleRate;
+  state.jitter?.noteArrival(performance.now());
+  playQueue.push({ data: f32, sr });
+  if (playQueue.length > 16) playQueue.splice(0, playQueue.length - 16);
+
+  const now = state.audioCtx.currentTime;
   while (playQueue.length) {
     const { data, sr: chunkSr } = playQueue.shift();
-    const buf = state.audioCtx.createBuffer(1, data.length, chunkSr);
-    buf.copyToChannel(data, 0);
+    const chunkDur = data.length / chunkSr;
+    let needsFadeIn = false;
+
+    if (!playing) {
+      playing = true;
+      const initLead = Math.min(0.85, Math.max(0.28, chunkDur * 0.90));
+      nextPlayTime = now + initLead;
+      needsFadeIn = true;
+    } else if (nextPlayTime < state.audioCtx.currentTime + 0.004) {
+      state.stats.underruns += 1;
+      const grew = state.jitter?.noteUnderrun();
+      const extraBlocks = Math.min(3, Math.max(0, (state.jitter?.prerollBlocks || 2) - 2));
+      const recoverLead = Math.min(0.85, Math.max(0.24, chunkDur * (0.55 + 0.15 * extraBlocks)));
+      nextPlayTime = state.audioCtx.currentTime + recoverLead;
+      needsFadeIn = true;
+      if (grew) {
+        logEvt(S(`وسّع مخزن امتصاص التذبذب إلى ${grew} كتل لمنع التقطع.`, `Expanded jitter buffer to ${grew} blocks to prevent chopping.`), "warn");
+      }
+    }
+
+    const ahead = nextPlayTime - state.audioCtx.currentTime;
+    state.jitter?.noteScheduled(ahead);
+    const shaped = shapeOutputChunk(data, chunkSr, needsFadeIn);
+    const buf = state.audioCtx.createBuffer(1, shaped.length, chunkSr);
+    buf.copyToChannel(shaped, 0);
     const src = state.audioCtx.createBufferSource();
     src.buffer = buf;
-    src.connect(state.outGain);
-    if (nextPlayTime < state.audioCtx.currentTime) {
-      state.stats.underruns += 1;
-      state.jitter?.noteUnderrun();
-      nextPlayTime = state.audioCtx.currentTime + 0.03;
+    if (ahead > Math.max(1.2, 2.4 * chunkDur)) {
+      src.playbackRate.value = 1.005;
+    } else if (state.jitter && state.jitter.driftCorr !== 1) {
+      src.playbackRate.value = clamp(state.jitter.driftCorr, 0.995, 1.005);
     }
+    src.connect(state.outGain);
     src.start(nextPlayTime);
-    nextPlayTime += data.length / chunkSr;
+    nextPlayTime += chunkDur / src.playbackRate.value;
   }
 }
 
@@ -1604,6 +1677,8 @@ async function stopStream() {
   await teardownAudio();
   playQueue = [];
   playing = false;
+  nextPlayTime = 0;
+  smoothMakeupGain = 1.0;
   renderPhaseUI();
   renderStatusCard();
   logEvt(S("توقف البث اللحظي.", "Forge stream stopped."), "info");
@@ -1611,12 +1686,13 @@ async function stopStream() {
 
 async function teardownAudio() {
   try { state.workletNode?.disconnect(); } catch { /* ignore */ }
+  try { state.inGain?.disconnect(); } catch { /* ignore */ }
   try { state.sourceNode?.disconnect(); } catch { /* ignore */ }
   try { state.mediaStream?.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
   try { await state.audioCtx?.close(); } catch { /* ignore */ }
   state.workletNode = null; state.sourceNode = null; state.mediaStream = null;
   state.analyserIn = null; state.analyserOut = null;
-  state.outGain = null; state.monGain = null; state.limiter = null; state.audioCtx = null;
+  state.inGain = null; state.outGain = null; state.monGain = null; state.limiter = null; state.audioCtx = null;
 }
 
 /* ------------------------------ المرئيات والمقاييس ------------------------------ */
