@@ -556,6 +556,7 @@ function buildStatusCard() {
 
 function buildMetersCard() {
   const { box, body } = card("chart", S("المستويات والعدادات", "Levels & Counters"), "Meters");
+  box.classList.add("rt-span-full");
   body.append(
     meterRow("rt-meter-in", S("الدخل (مايكروفون)", "Input (mic)")),
     meterRow("rt-meter-out", S("الخرج (الصوت المحوّل)", "Output (converted)")),
@@ -578,6 +579,7 @@ function buildMetersCard() {
 
 function buildLatencyCard() {
   const { box, body } = card("clock", S("لوحة زمن الاستجابة", "Latency Panel"), "Latency");
+  box.classList.add("rt-span-full");
   body.append(
     el("div", { class: "small muted" }, [
       S(

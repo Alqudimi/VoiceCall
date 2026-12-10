@@ -457,6 +457,7 @@ function buildControlsCard() {
 
     el("div", { id: "fs-rec-box", class: "hidden" }),
     el("div", { id: "fs-playback-alert", class: "hidden" }),
+    el("div", { id: "fs-error-banner", class: "hidden" }),
   );
   return box;
 }
@@ -563,6 +564,7 @@ function tileEl(id, label) {
 
 function buildMetersCard() {
   const { box, body } = card("chart", S("المستويات والموجات والعدادات", "Levels, Scopes & Counters"), "Meters");
+  box.classList.add("rt-span-full");
   body.append(
     meterRow("fs-meter-in", S("الدخل (مايكروفون)", "Input (mic)")),
     meterRow("fs-meter-out", S("الخرج (الصوت المحوّل)", "Output (converted)")),
@@ -594,6 +596,7 @@ function buildMetersCard() {
 
 function buildLatencyCard() {
   const { box, body } = card("clock", S("لوحة زمن الاستجابة", "Latency Panel"), "Latency");
+  box.classList.add("rt-span-full");
   body.append(
     el("div", { class: "tiles" }, [
       tileEl("fs-cli-min", S("عميل — أدنى", "Client — min")),
@@ -677,6 +680,7 @@ const ui = {
   autoReconnect: qs("#fs-autoreconnect"),
   recBox: qs("#fs-rec-box"),
   playbackAlert: qs("#fs-playback-alert"),
+  errorBanner: qs("#fs-error-banner"),
   applied: qs("#fs-applied"),
   presetBest: qs("#fs-preset-best"),
   presetNeutral: qs("#fs-preset-neutral"),
@@ -1283,28 +1287,64 @@ class ForgeCapture extends AudioWorkletProcessor {
 registerProcessor("forge-capture", ForgeCapture);
 `;
 
+function showStreamError(msg) {
+  if (!ui.errorBanner) return;
+  clear(ui.errorBanner);
+  ui.errorBanner.classList.remove("hidden");
+  ui.errorBanner.append(el("div", { class: "notice bad" }, [
+    icon("alert", 16),
+    el("span", { class: "small" }, [msg || S("تعذّر بدء البث عبر Forge.", "Could not start Forge stream.")]),
+  ]));
+}
+
+function clearStreamError() {
+  if (!ui.errorBanner) return;
+  clear(ui.errorBanner);
+  ui.errorBanner.classList.add("hidden");
+}
+
 async function ensureSessionRunning() {
   await loadSession();
-  if (state.session?.status === "running") return true;
+  if (state.session?.status === "running") {
+    if (!checkRebuildNeeded()) return true;
+    await del(`${PROXY}/api/session`).catch(() => {});
+    state.session = null;
+    state.sessionEtag = null;
+  }
   const payload = buildSnapshotPayload();
   if (!payload.model_id) {
     throw new Error(S("لا يوجد نموذج مستورد في Forge — افتح /vcforge واضغط «إعداد ودمج وتشغيل الكل».", "No model in Forge catalog — run setup in /vcforge first."));
   }
-  const headers = { "Content-Type": "application/json" };
-  if (state.sessionEtag) headers["If-Match"] = state.sessionEtag;
-  const res = await forgeFetch("/api/session", { method: "PUT", headers, body: JSON.stringify(payload) });
-  if (res.status !== 202 && res.status !== 200) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || err.detail || `PUT /api/session → ${res.status}`);
-  }
-  state.sessionEtag = res.headers.get("etag") || state.sessionEtag;
-  for (let i = 0; i < 60; i += 1) {
-    await new Promise((r) => setTimeout(r, 750));
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     await loadSession();
-    if (state.session?.status === "running") return true;
-    if (state.session?.last_error) {
-      throw new Error(state.session.last_error.message || "Forge session startup error");
+    const headers = { "Content-Type": "application/json" };
+    if (state.sessionEtag) headers["If-Match"] = state.sessionEtag;
+    const res = await forgeFetch("/api/session", { method: "PUT", headers, body: JSON.stringify(payload) });
+    if (res.status !== 202 && res.status !== 200) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.message || err.detail || `PUT /api/session → ${res.status}`);
     }
+    state.sessionEtag = res.headers.get("etag") || state.sessionEtag;
+    let lastErr = null;
+    for (let i = 0; i < 60; i += 1) {
+      await new Promise((r) => setTimeout(r, 750));
+      await loadSession();
+      if (state.session?.status === "running") return true;
+      if (state.session?.last_error) {
+        lastErr = state.session.last_error.message || "Forge session startup error";
+        break;
+      }
+      if (state.session?.status === "stopped" && i > 1) break;
+    }
+    if (attempt === 0 && lastErr) {
+      await del(`${PROXY}/api/session`).catch(() => {});
+      state.session = null;
+      state.sessionEtag = null;
+      await new Promise((r) => setTimeout(r, 350));
+      continue;
+    }
+    if (lastErr) throw new Error(lastErr);
   }
   throw new Error(S("الجلسة لم تصبح جاهزة خلال المهلة.", "Forge session did not become ready in time."));
 }
@@ -1317,6 +1357,13 @@ function wsUrl(path) {
 
 async function startStream() {
   if (state.running || state.phase === "connecting") return;
+  clearStreamError();
+  if (!navigator.mediaDevices?.getUserMedia) {
+    const msg = S("الوصول للميكروفون يتطلب اتصالًا آمنًا (HTTPS أو localhost).", "Microphone capture requires a secure context (HTTPS or localhost).");
+    showStreamError(msg);
+    toast(msg, "error", 9000);
+    return;
+  }
   state.phase = "connecting";
   renderPhaseUI();
   setBusy(ui.btnStart, true, S("جارٍ الاتصال…", "Connecting…"));
@@ -1406,7 +1453,9 @@ async function startStream() {
     toast(S("بدأ البث اللحظي عبر Forge — تكلّم الآن 🎤", "Forge stream active — speak now 🎤"), "ok");
   } catch (err) {
     state.phase = "error";
+    setUnloadGuard("");
     renderPhaseUI();
+    showStreamError(err.message);
     logEvt(err.message, "bad");
     toast(err.message, "error", 9000);
     await teardownAudio();

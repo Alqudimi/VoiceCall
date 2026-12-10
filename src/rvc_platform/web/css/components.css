@@ -119,6 +119,13 @@
   min-width: 0;
 }
 .card-title .card-ico { color: var(--primary-container); display: inline-flex; flex-shrink: 0; }
+.card-title .sub {
+  font-family: var(--font-label);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--on-surface-var);
+  margin-inline-start: auto;
+}
 .card-tools { display: flex; align-items: center; gap: var(--sp-1); flex-shrink: 0; }
 .card-sub {
   font-family: var(--font-label);
@@ -261,13 +268,15 @@
 }
 .progress .fill.ok, .meter-fill.ok { background: var(--tertiary-container); }
 .progress .fill.warn { background: var(--secondary-container); }
-.progress-label { display: flex; justify-content: space-between; font-family: var(--font-label); font-size: var(--fs-xs); color: var(--on-surface-var); margin-bottom: 4px; }
+.progress-label, .bar-label { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); font-family: var(--font-label); font-size: var(--fs-xs); color: var(--on-surface-var); margin-bottom: 4px; }
 
 /* meters (CPU/RAM/VRAM) */
 .meter { display: flex; flex-direction: column; gap: 4px; }
 .meter-label { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--on-surface-var); }
-.meter-bar { height: 8px; border-radius: var(--r-full); background: var(--surface-c-high); overflow: hidden; }
-.meter-fill { transition: width var(--tr-med); }
+.meter-bar { position: relative; height: 8px; border-radius: var(--r-full); background: var(--surface-c-high); overflow: hidden; }
+.meter-fill { display: block; transition: width var(--tr-med); }
+
+input.sm, .input.sm { min-height: 32px; height: 32px; padding: 2px 8px; font-size: var(--fs-sm); font-family: var(--font-mono); }
 
 /* ---------- التبويبات ---------- */
 .tabs-strip { display: flex; gap: var(--sp-1); border-bottom: 1px solid var(--outline-var); overflow-x: auto; max-width: 100%; }

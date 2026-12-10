@@ -285,3 +285,21 @@ def test_pw_env_preserves_system_ld_library_path(forge_env, monkeypatch):
     assert "/usr/lib64-nvidia" in parts
     assert "/custom/cuda/lib64" in parts
     assert "pipewire-root" in parts[0]
+
+
+def test_ensure_cuda_memory_fix_is_idempotent(forge_env):
+    cuda_py = forge_env.root / "backend" / "vcclient" / "device" / "providers" / "cuda.py"
+    cuda_py.parent.mkdir(parents=True, exist_ok=True)
+    cuda_py.write_text(
+        '    if "CUDAExecutionProvider" in ort.get_available_providers():\n'
+        '        return (["CUDAExecutionProvider"], [{"device_id": device.device_index}])\n',
+        encoding="utf-8",
+    )
+    forge_env._ensure_cuda_memory_fix()
+    patched = cuda_py.read_text(encoding="utf-8")
+    assert '"arena_extend_strategy": "kSameAsRequested"' in patched
+    assert '"cudnn_conv_algo_search": "DEFAULT"' in patched
+    assert '"cudnn_conv_use_max_workspace": "0"' in patched
+    # second call is a no-op
+    forge_env._ensure_cuda_memory_fix()
+    assert cuda_py.read_text(encoding="utf-8") == patched

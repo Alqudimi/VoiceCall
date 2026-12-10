@@ -883,7 +883,39 @@ class VCForgeService:
             shutil.rmtree(root, ignore_errors=True)
             _run(["git", "clone", "--depth", "1", FORGE_REPO_URL, str(root)],
                  env=self.forge_env(), timeout=900)
+        self._ensure_cuda_memory_fix()
         self.progress = 0.08
+
+    def _ensure_cuda_memory_fix(self) -> None:
+        """Prevent ORT CUDA BFC arena from grabbing entire GPU VRAM / crashing on switch."""
+        cuda_py = self.root / "backend" / "vcclient" / "device" / "providers" / "cuda.py"
+        if not cuda_py.is_file():
+            return
+        try:
+            text = cuda_py.read_text(encoding="utf-8")
+            old = 'return (["CUDAExecutionProvider"], [{"device_id": device.device_index}])'
+            new = (
+                'return (["CUDAExecutionProvider"], [{"device_id": device.device_index, '
+                '"arena_extend_strategy": "kSameAsRequested", '
+                '"cudnn_conv_algo_search": "DEFAULT", '
+                '"cudnn_conv_use_max_workspace": "0", '
+                '"do_copy_in_default_stream": True}])'
+            )
+            if old in text:
+                cuda_py.write_text(text.replace(old, new, 1), encoding="utf-8")
+                self._log("patched cuda.py with kSameAsRequested + DEFAULT cuDNN search (max_workspace=0)")
+            elif '"cudnn_conv_algo_search": "HEURISTIC"' in text:
+                patched = text.replace('"cudnn_conv_algo_search": "HEURISTIC"', '"cudnn_conv_algo_search": "DEFAULT"')
+                if '"cudnn_conv_use_max_workspace": "0"' not in patched:
+                    patched = patched.replace(
+                        '"cudnn_conv_algo_search": "DEFAULT"',
+                        '"cudnn_conv_algo_search": "DEFAULT", "cudnn_conv_use_max_workspace": "0"',
+                        1,
+                    )
+                cuda_py.write_text(patched, encoding="utf-8")
+                self._log("updated cuda.py patch to cudnn_conv_algo_search=DEFAULT")
+        except OSError as exc:
+            logger.debug("cuda.py memory patch skipped: %s", exc)
 
     # -- uv sync --------------------------------------------------------------
     def _sync_backend(self) -> None:
@@ -1033,6 +1065,7 @@ class VCForgeService:
             self.progress = 0.92
             self._log("Forge server already running — reusing")
             return
+        self._ensure_cuda_memory_fix()
         # stale pid file? clean it
         pid = self.server_pid()
         if pid is not None and not self._alive(pid):

@@ -198,3 +198,10 @@ def test_vcforge_rest_proxy_forwards_put_body_and_forgestream_sliders(client, mo
     assert "WavRecorder" in js.text
     assert "fs-preset-best" in js.text
     assert "fs-test-speaker" in js.text
+    assert "fs-error-banner" in js.text
+    assert "rt-span-full" in js.text
+
+    css_pages = client.get("/static/css/pages.css")
+    assert css_pages.status_code == 200
+    assert "label.check" in css_pages.text
+    assert "flex-direction: column" in css_pages.text
