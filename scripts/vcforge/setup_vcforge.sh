@@ -67,7 +67,14 @@ export RVC_PLATFORM_ROOT="$PROJECT_DIR"
 export PATH="$HOME/.local/bin:$PATH"
 export VC_FORGE_HOST="${VC_FORGE_HOST:-127.0.0.1}"
 export VC_FORGE_PORT="${VC_FORGE_PORT:-18888}"
-export VC_FORGE_EXTRA="${VC_FORGE_EXTRA:-standard}"
+if [[ -z "${VC_FORGE_EXTRA:-}" ]]; then
+  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L 2>/dev/null | grep -q GPU; then
+    VC_FORGE_EXTRA="nvidia"
+  else
+    VC_FORGE_EXTRA="standard"
+  fi
+fi
+export VC_FORGE_EXTRA
 
 if [[ -z "${RVC_HF_TOKEN:-}" ]]; then
   if [[ -n "${HF_TOKEN:-}" ]]; then

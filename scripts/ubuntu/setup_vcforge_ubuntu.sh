@@ -15,6 +15,10 @@ export RVC_PLATFORM_ROOT="$PROJECT_ROOT"
 export VC_FORGE_HOST="${VC_FORGE_HOST:-127.0.0.1}"
 export VC_FORGE_PORT="${VC_FORGE_PORT:-18888}"
 export VC_FORGE_RUNTIME_DIR="${VC_FORGE_RUNTIME_DIR:-/tmp/xdgh-${UID:-$(id -u)}}"
-export VC_FORGE_EXTRA="${VC_FORGE_EXTRA:-standard}"
+if [[ -z "${VC_FORGE_EXTRA:-}" ]] && command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L 2>/dev/null | grep -q GPU; then
+  export VC_FORGE_EXTRA="nvidia"
+else
+  export VC_FORGE_EXTRA="${VC_FORGE_EXTRA:-standard}"
+fi
 
 exec bash "$PROJECT_ROOT/scripts/vcforge/setup_vcforge.sh" --project-dir "$PROJECT_ROOT" "$@"

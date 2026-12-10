@@ -1710,18 +1710,36 @@ function renderModelsSelect() {
 }
 
 function renderComputeSelect() {
-  const cur = String(settings.compute_device_id);
   clear(ui.compute);
   if (!state.computeDevices.length) {
-    ui.compute.append(el("option", { value: "0" }, ["Device 0 (Default)"]));
+    ui.compute.append(el("option", { value: "0" }, ["CPU (Default)"]));
     return;
   }
   for (const d of state.computeDevices) {
     const id = String(d.id ?? d.device_id ?? d.index ?? 0);
-    const label = d.name || d.device_name || `Device ${id}`;
+    const baseName = d.name || d.device_name || `Device ${id}`;
+    const meta = [d.device_type, d.provider !== "cpu" ? d.provider : null].filter(Boolean).join(" · ");
+    const vram = d.adapter_ram ? ` · ${(d.adapter_ram / (1024 ** 3)).toFixed(1)} GB` : "";
+    const label = meta || vram ? `${baseName} [${meta}${vram}]` : baseName;
     ui.compute.append(el("option", { value: id }, [label]));
   }
-  if ([...ui.compute.options].some((o) => o.value === cur)) ui.compute.value = cur;
+  const preferredGpu = state.computeDevices.find(
+    (d) => d.device_type === "GPU" || ["cuda", "tensorrt_rtx", "directml"].includes(d.provider),
+  );
+  let targetId = saved.compute_device_id !== undefined
+    ? String(settings.compute_device_id)
+    : String(
+      state.session?.snapshot?.compute_device_id
+      ?? state.forgeSettings?.compute_device_id
+      ?? (preferredGpu ? preferredGpu.id : 0),
+    );
+  if ((targetId === "0" || targetId === "undefined") && preferredGpu && saved.compute_device_id === undefined) {
+    targetId = String(preferredGpu.id);
+  }
+  if ([...ui.compute.options].some((o) => o.value === targetId)) {
+    ui.compute.value = targetId;
+    settings.compute_device_id = Number(targetId);
+  }
 }
 
 function syncFromForgeIfClean() {
@@ -1745,6 +1763,10 @@ function syncFromForgeIfClean() {
     if (snap.pitch_estimator && F0_ESTIMATORS.includes(snap.pitch_estimator)) {
       settings.pitch_estimator = snap.pitch_estimator;
       ui.f0.value = snap.pitch_estimator;
+    }
+    if (snap.compute_device_id != null && [...ui.compute.options].some((o) => o.value === String(snap.compute_device_id))) {
+      settings.compute_device_id = Number(snap.compute_device_id);
+      ui.compute.value = String(snap.compute_device_id);
     }
   }
 }

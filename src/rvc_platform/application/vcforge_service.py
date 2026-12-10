@@ -178,8 +178,23 @@ def _system_socket_paths() -> list[Path]:
 def pw_env() -> dict[str, str]:
     """Environment that exposes the user-space PipeWire to child processes."""
     root = pw_root()
+    pw_lib = str(root / "usr/lib/x86_64-linux-gnu")
+    extra_dirs = [
+        pw_lib,
+        *[p for p in os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep) if p],
+        *[
+            d for d in (
+                "/usr/lib64-nvidia",
+                "/usr/local/nvidia/lib64",
+                "/usr/local/nvidia/lib",
+                "/usr/local/cuda/lib64",
+            )
+            if os.path.isdir(d)
+        ],
+    ]
+    ld_library_path = os.pathsep.join(dict.fromkeys(extra_dirs))
     return {
-        "LD_LIBRARY_PATH": str(root / "usr/lib/x86_64-linux-gnu"),
+        "LD_LIBRARY_PATH": ld_library_path,
         "SPA_PLUGIN_DIR": str(root / "usr/lib/x86_64-linux-gnu/spa-0.2"),
         "PIPEWIRE_MODULE_DIR": str(root / "usr/lib/x86_64-linux-gnu/pipewire-0.3"),
         "PIPEWIRE_CONFIG_DIR": str(root / "usr/share/pipewire"),
@@ -480,6 +495,42 @@ class VCForgeService:
             return Path(override)
         return get_paths().root / "third_party" / "vcclient-forge"
 
+    def _nvidia_gpu_available(self) -> bool:
+        if os.environ.get("VC_FORGE_DISABLE_GPU_AUTO") == "1":
+            return False
+        if not shutil.which("nvidia-smi"):
+            return False
+        try:
+            proc = subprocess.run(
+                ["nvidia-smi", "-L"],
+                capture_output=True, text=True, timeout=5,
+            )
+            return proc.returncode == 0 and "GPU" in (proc.stdout or "")
+        except Exception:
+            return False
+
+    def resolve_forge_extra(self) -> str:
+        """Select uv extra for vcclient-forge: auto-use 'nvidia' on NVIDIA Linux."""
+        override = os.environ.get("VC_FORGE_EXTRA", "").strip()
+        if override:
+            return override
+        if sys.platform.startswith("linux") and self._nvidia_gpu_available():
+            return "nvidia"
+        return "standard"
+
+    def _backend_python(self) -> Path | None:
+        venv = self.root / "backend" / ".venv"
+        cand = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        return cand if cand.is_file() else None
+
+    def _backend_has_cuda_ep(self) -> bool:
+        venv = self.root / "backend" / ".venv"
+        if not venv.is_dir():
+            return False
+        return any(venv.rglob("libonnxruntime_providers_cuda.so")) or any(
+            venv.rglob("onnxruntime_providers_cuda.dll")
+        )
+
     @property
     def model_dir(self) -> Path:
         return self.root / "model_dir"
@@ -661,6 +712,11 @@ class VCForgeService:
     def _server_only_worker(self) -> None:
         try:
             self._log("starting installed VCClient Forge server")
+            if self.resolve_forge_extra() == "nvidia" and not self._backend_has_cuda_ep():
+                self._log("NVIDIA GPU detected and Forge CUDA runtime missing — upgrading backend (--extra nvidia)")
+                if self._server_running():
+                    self.stop()
+                self._sync_backend()
             self._setup_pipewire()
             self._start_server()
             pth = get_paths().models / f"{self.cfg.local_name}.pth"
@@ -833,7 +889,8 @@ class VCForgeService:
     def _sync_backend(self) -> None:
         """uv sync of the forge backend on its pinned Python (>=3.14)."""
         self.state = "syncing"
-        extra = os.environ.get("VC_FORGE_EXTRA", "standard").strip() or "standard"
+        explicit = os.environ.get("VC_FORGE_EXTRA", "").strip()
+        extra = self.resolve_forge_extra()
         self.step = f"uv sync backend (Python 3.14 + {extra})"
         self.progress = 0.10
         self._log(f"uv sync --project backend --extra {extra}")
@@ -855,6 +912,15 @@ class VCForgeService:
         finally:
             stop_tick.set()
             ticker.join(timeout=2.0)
+        if proc.returncode != 0 and extra == "nvidia" and not explicit:
+            tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
+            self._log("nvidia extra sync failed (" + " | ".join(tail) + ") — falling back to standard")
+            proc = subprocess.run(
+                ["uv", "sync", "--project", str(self.root / "backend"),
+                 "--extra", "standard", "--no-dev"],
+                capture_output=True, text=True,
+                env=self.forge_env(), timeout=_UV_SYNC_TIMEOUT_S,
+            )
         if proc.returncode != 0:
             tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-8:]
             raise VCForgeError(
@@ -973,9 +1039,14 @@ class VCForgeService:
             self._server_pid_file.unlink(missing_ok=True)
         log_file = get_paths().logs / "vcforge.log"
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        cmd = ["uv", "run", "--project", str(self.root / "backend"),
-               "--no-dev", "python", str(self.root / "backend" / "main.py"),
-               "--host", forge_host(), "--port", str(forge_port())]
+        backend_py = self._backend_python()
+        if backend_py is not None:
+            cmd = [str(backend_py), str(self.root / "backend" / "main.py"),
+                   "--host", forge_host(), "--port", str(forge_port())]
+        else:
+            cmd = ["uv", "run", "--project", str(self.root / "backend"),
+                   "--no-sync", "--no-dev", "python", str(self.root / "backend" / "main.py"),
+                   "--host", forge_host(), "--port", str(forge_port())]
         self._log("launching: " + " ".join(shlex.quote(c) for c in cmd))
         popen_kwargs: dict[str, Any] = {
             "env": self.forge_env(),
@@ -1085,6 +1156,26 @@ class VCForgeService:
             etag = resp.headers.get("etag")
             settings = resp.json()
             settings["model_id"] = model_id
+            # auto-select GPU compute device when available and currently on CPU (0)
+            if settings.get("compute_device_id", 0) == 0:
+                try:
+                    cdev_resp = client.get(f"{forge_base_url()}/api/devices/compute")
+                    if cdev_resp.status_code == 200:
+                        cdevs = cdev_resp.json()
+                        if isinstance(cdevs, list):
+                            gpu_dev = next(
+                                (d for d in cdevs
+                                 if isinstance(d, dict) and (
+                                     d.get("device_type") == "GPU"
+                                     or d.get("provider") in ("cuda", "tensorrt_rtx", "directml")
+                                 )),
+                                None,
+                            )
+                            if gpu_dev is not None and gpu_dev.get("id") is not None:
+                                settings["compute_device_id"] = int(gpu_dev["id"])
+                                self._log(f"auto-selected GPU compute device id={gpu_dev['id']} ({gpu_dev.get('name')})")
+                except Exception:
+                    pass
             headers = {"If-Match": etag} if etag else {}
             resp2 = client.put(f"{forge_base_url()}/api/settings",
                                json=settings, headers=headers)

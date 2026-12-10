@@ -249,3 +249,39 @@ def test_platform_vcforge_scripts_exist():
     assert "setup_vcforge_kaggle.sh" in (root / "scripts/kaggle/start_kaggle.sh").read_text(encoding="utf-8")
     assert "setup_vcforge_windows.ps1" in (root / "scripts/windows/install_windows.ps1").read_text(encoding="utf-8")
     assert "setup_vcforge_windows.ps1" in (root / "scripts/windows/start_windows.ps1").read_text(encoding="utf-8")
+
+
+def test_resolve_forge_extra_prefers_nvidia_on_linux_gpu(forge_env, monkeypatch):
+    import sys
+    monkeypatch.delenv("VC_FORGE_EXTRA", raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(forge_env, "_nvidia_gpu_available", lambda: True)
+    assert forge_env.resolve_forge_extra() == "nvidia"
+
+    monkeypatch.setattr(forge_env, "_nvidia_gpu_available", lambda: False)
+    assert forge_env.resolve_forge_extra() == "standard"
+
+    monkeypatch.setenv("VC_FORGE_EXTRA", "standard")
+    monkeypatch.setattr(forge_env, "_nvidia_gpu_available", lambda: True)
+    assert forge_env.resolve_forge_extra() == "standard"
+
+
+def test_backend_python_resolution(forge_env):
+    import os
+    py_rel = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    p = forge_env.root / "backend" / ".venv" / py_rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("#!/bin/sh\n")
+    assert forge_env._backend_python() == p
+
+
+def test_pw_env_preserves_system_ld_library_path(forge_env, monkeypatch):
+    import os
+    from rvc_platform.application.vcforge_service import pw_env
+
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/usr/lib64-nvidia:/custom/cuda/lib64")
+    env = pw_env()
+    parts = env["LD_LIBRARY_PATH"].split(os.pathsep)
+    assert "/usr/lib64-nvidia" in parts
+    assert "/custom/cuda/lib64" in parts
+    assert "pipewire-root" in parts[0]
