@@ -3,6 +3,8 @@
    el/qs/qsa/clear + أيقونات SVG + منسّقات أرقام وتواريخ
    ============================================================ */
 
+import { S as defaultS } from "./i18n.js";
+
 /* ------------------------------ DOM ------------------------------ */
 
 export function el(tag, attrs = {}, children = []) {
@@ -160,8 +162,9 @@ export function fmtTime(ts) {
 /** نص نسبي — يُبنى حسب اللغة الحالية عبر النص المزدوج. */
 export function fmtRelative(ts, S) {
   if (!ts) return "—";
+  const tr = typeof S === "function" ? S : defaultS;
   const diff = (Date.now() - (Number(ts) < 1e12 ? Number(ts) * 1000 : Number(ts))) / 1000;
-  if (diff < 5) return S("الآن", "now");
+  if (diff < 5) return tr("الآن", "now");
   const units = [
     [60, "ثانية", "s"],
     [60, "دقيقة", "m"],
@@ -169,14 +172,14 @@ export function fmtRelative(ts, S) {
     [7, "يوم", "d"],
   ];
   let value = Math.floor(diff);
-  let label = S("ثانية", "sec");
+  let label = tr("ثانية", "sec");
   for (const [div, ar, en] of units) {
-    label = S(ar, en);
+    label = tr(ar, en);
     if (value < div) break;
     value = Math.floor(value / div);
   }
-  if (value >= 7 && label === S("يوم", "d")) return fmtTime(ts).slice(0, 10);
-  return S(`قبل ${value} ${label}`, `${value} ${label} ago`);
+  if (value >= 7 && label === tr("يوم", "d")) return fmtTime(ts).slice(0, 10);
+  return tr(`قبل ${value} ${label}`, `${value} ${label} ago`);
 }
 
 export function fmtClock(ts) {
@@ -188,11 +191,12 @@ export function fmtClock(ts) {
 export function fmtDuration(seconds, S) {
   const n = Number(seconds);
   if (!Number.isFinite(n)) return "—";
+  const tr = typeof S === "function" ? S : defaultS;
   const total = Math.round(n);
   const m = Math.floor(total / 60);
   const s = total % 60;
-  if (S && m > 0) return S(`${m} د ${s} ث`, `${m}m ${s}s`);
-  return S ? S(`${s} ث`, `${s}s`) : `${s}s`;
+  if (m > 0) return tr(`${m} د ${s} ث`, `${m}m ${s}s`);
+  return tr(`${s} ث`, `${s}s`);
 }
 
 export function clamp(v, min, max) {

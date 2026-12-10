@@ -353,31 +353,71 @@ function startStatusLoop() {
   };
 
   let sseUp = false;
+  let hasConnected = false;
+  let failCount = 0;
+  let retryTimer = null;
+  let inRefresh = false;
+
+  const applySystem = (system) => {
+    if (!system) return;
+    hasConnected = true;
+    failCount = 0;
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    renderConn(true);
+    renderEngine(system);
+    renderVersion(system);
+    const upd = qs("#strip-updated");
+    if (upd && system.timestamp) upd.textContent = fmtRelative(system.timestamp, S);
+  };
 
   const refresh = async () => {
     try {
       const system = await get("/system");
-      renderConn(true);
-      renderEngine(system);
-      renderVersion(system);
-      const upd = qs("#strip-updated");
-      if (upd && system?.timestamp) upd.textContent = fmtRelative(system.timestamp);
-      bus.emit("system", system);
+      applySystem(system);
+      inRefresh = true;
+      try { bus.emit("system", system); } finally { inRefresh = false; }
     } catch {
+      if (sseUp) return;
+      failCount += 1;
+      if (hasConnected && failCount === 1) {
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          if (!sseUp && document.visibilityState === "visible") refresh();
+        }, 1000);
+        return;
+      }
       renderConn(false);
       renderEngine(null);
-      bus.emit("system", null);
+      inRefresh = true;
+      try { bus.emit("system", null); } finally { inRefresh = false; }
     }
   };
+
+  const offSystem = bus.on("system", (system) => {
+    if (!inRefresh && system) applySystem(system);
+  });
 
   const offSse = bus.on("sse", (state) => {
     sseUp = Boolean(state?.connected);
     setChip("chip-sse", sseUp ? "ok" : "warn", sseUp ? S("بث حي", "Live") : S("استقصاء", "Polling"));
+    if (sseUp) {
+      failCount = 0;
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      renderConn(true);
+    } else if (document.visibilityState === "visible") {
+      refresh();
+    }
   });
 
-  bus.on("token", () => refresh());
+  const sseHandle = openEvents();
+  const offToken = bus.on("token", () => {
+    sseHandle?.restart?.();
+    refresh();
+  });
 
-  openEvents();
   refresh();
 
   clearInterval(statusTimer);
@@ -386,13 +426,18 @@ function startStatusLoop() {
     refresh();
   }, 4000);
 
-  document.addEventListener("visibilitychange", () => {
+  const onVis = () => {
     if (document.visibilityState === "visible") refresh();
-  });
+  };
+  document.addEventListener("visibilitychange", onVis);
 
   window.addEventListener("pagehide", () => {
     clearInterval(statusTimer);
+    clearTimeout(retryTimer);
+    document.removeEventListener("visibilitychange", onVis);
     offSse();
+    offSystem();
+    offToken();
   }, { once: true });
 }
 

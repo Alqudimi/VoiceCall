@@ -147,3 +147,35 @@ def test_login_page_served(auth_env):
     r = auth_env.get("/login")
     assert r.status_code == 200
     assert "رمز الوصول" in r.text or "الدخول بالرمز" in r.text
+
+
+def test_enable_auth_for_tunnel_provisions_token(project_env, monkeypatch):
+    """Enabling auth dynamically for a tunnel must provision a usable token."""
+    monkeypatch.setenv("RVC_AUTH_ENABLED", "0")
+    monkeypatch.setenv("RVC_AUTH_TOKEN", "")
+    from rvc_platform.infrastructure.config.loader import reset_config
+
+    reset_config()
+    app = create_app()
+    with TestClient(app) as c:
+        tunnel = c.app.state.services["tunnel"]
+        auth = c.app.state.services["auth"]
+        assert auth.enabled is False
+        tunnel.auth_enabler()
+        assert auth.enabled is True
+        assert len(auth._token) >= 8
+        assert c.get("/api/system").status_code == 401
+        r = c.post("/api/auth/login", json={"token": auth._token})
+        assert r.status_code == 200
+        assert c.get("/api/system").status_code == 200
+
+
+def test_shell_status_loop_does_not_drop_connection_after_login(auth_env):
+    """Regression: shell.js must pass translator to fmtRelative and keep SSE/connection synced."""
+    shell_js = auth_env.get("/static/js/core/shell.js")
+    dom_js = auth_env.get("/static/js/core/dom.js")
+    assert shell_js.status_code == 200
+    assert dom_js.status_code == 200
+    assert "fmtRelative(system.timestamp, S)" in shell_js.text
+    assert 'bus.on("system"' in shell_js.text
+    assert "typeof S === \"function\" ? S : defaultS" in dom_js.text

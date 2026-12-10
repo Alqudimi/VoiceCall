@@ -265,6 +265,8 @@ def create_app() -> FastAPI:
                     "logs/auth.token (or the Colab console box) on /login")
 
     def enable_auth_for_tunnel() -> None:
+        if not auth._token:
+            auth.rotate_token(config.server.effective_token(paths.logs / "auth.token"))
         if not auth.enabled:
             auth.enabled = True
             logger.warning("tunnel active: API authentication is now REQUIRED")

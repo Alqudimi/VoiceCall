@@ -116,7 +116,11 @@ async function request(path, options = {}) {
 
   let resp;
   try {
-    resp = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    resp = await fetch(`${API_BASE}${path}`, {
+      credentials: options.credentials || "same-origin",
+      ...options,
+      headers,
+    });
   } catch {
     throw new ApiError(S("تعذّر الاتصال بالخادم — تأكد من تشغيله", "Cannot reach the server — make sure it is running"), 0);
   }
@@ -174,7 +178,7 @@ export async function getBlob(path) {
   if (token) headers.Authorization = `Bearer ${token}`;
   let resp;
   try {
-    resp = await fetch(`${API_BASE}${path}`, { headers });
+    resp = await fetch(`${API_BASE}${path}`, { credentials: "same-origin", headers });
   } catch {
     throw new ApiError(S("تعذّر الاتصال بالخادم", "Cannot reach the server"), 0);
   }
@@ -300,6 +304,7 @@ export function openEvents() {
      (trycloudflare يقطع الاتصالات الخاملة دوريًا). */
   const markConnected = () => {
     if (closed) return;
+    attempts = 0;
     if (graceTimer) { clearTimeout(graceTimer); graceTimer = null; }
     if (!sseState.connected) bus.emit("sse", { connected: true });
   };
