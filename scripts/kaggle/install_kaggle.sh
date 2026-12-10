@@ -45,10 +45,18 @@ RUNTIME_DIR="${KAGGLE_RUNTIME_DIR:-/kaggle/temp/iraqi_voice_runtime}"
 RESTORE_DIR="${KAGGLE_RESTORE_DIR:-}"
 LOCAL_WORKSPACE="${KAGGLE_LOCAL_WORKSPACE:-1}"
 SKIP_ASSETS="${SKIP_ASSETS:-0}"
+SKIP_VCFORGE="${SKIP_VCFORGE:-0}"
 UPDATE_REPO="${UPDATE_REPO:-0}"
 INSTALL_CLOUDFLARED="${INSTALL_CLOUDFLARED:-1}"
 INSTALL_FFMPEG="${INSTALL_FFMPEG:-1}"
 GPU_FAILURE_FATAL="${GPU_FAILURE_FATAL:-1}"
+
+for arg in "$@"; do
+  case "$arg" in
+    --skip-vcforge) SKIP_VCFORGE=1 ;;
+    --skip-assets) SKIP_ASSETS=1 ;;
+  esac
+done
 
 # -------------------------------------------------------------- Kaggle guard
 log "checking Kaggle runtime"
@@ -308,6 +316,10 @@ values = {
     "KAGGLE_PROJECT_DIR": project,
     "KAGGLE_OUTPUT_DIR": output,
     "KAGGLE_RUNTIME_DIR": runtime,
+    "VC_FORGE_HOST": "127.0.0.1",
+    "VC_FORGE_PORT": "18888",
+    "VC_FORGE_ROOT": str(Path(runtime) / "vcclient-forge"),
+    "VC_FORGE_RUNTIME_DIR": str(Path(runtime) / "xdgh"),
 }
 if gpu_installed == "1":
     values["UV_NO_SYNC"] = "1"
@@ -417,6 +429,14 @@ if [[ "$GPU_PRESENT" == "1" ]]; then
   else
     ok "CUDA is active; this project will use GPU 0 (single-GPU training)."
   fi
+fi
+
+# ------------------------------------------------------------- VCClient Forge
+if [[ "$SKIP_VCFORGE" == "0" ]]; then
+  log "provisioning VCClient Forge in Kaggle scratch space ($RUNTIME_DIR/vcclient-forge)"
+  bash "$PROJECT_DIR/scripts/kaggle/setup_vcforge_kaggle.sh"
+else
+  log "SKIP_VCFORGE=1: VCClient Forge setup skipped"
 fi
 
 ok "Kaggle setup complete"

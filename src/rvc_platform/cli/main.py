@@ -1332,13 +1332,51 @@ def vcforge_stop():
 
 
 @vcforge_app.command("start")
-def vcforge_start():
-    """Start the Forge server only (install must exist)."""
+def vcforge_start(
+    wait: bool = typer.Option(False, "--wait/--no-wait",
+                              help="wait until Forge server and default model finish starting"),
+):
+    """Start the installed Forge server (and import default model if needed)."""
     svc = _vcforge_service()
     if not svc.installed():
         console.print("[red]Forge غير مثبت — نفّذ rvc-platform vcforge setup أولاً[/red]")
         raise SystemExit(2)
-    console.print_json(json.dumps(svc.start(), ensure_ascii=False))
+    resp = svc.start_server_only()
+    console.print_json(json.dumps(resp, ensure_ascii=False))
+    if wait and resp.get("started"):
+        import time as _t
+
+        while True:
+            if svc.state in ("running", "error", "stopped") and svc.finished_at:
+                break
+            _t.sleep(0.5)
+        if svc.state == "error":
+            console.print(f"[red]FAILED: {svc.error}[/red]")
+            raise SystemExit(1)
+
+
+@vcforge_app.command("provision")
+def vcforge_provision(
+    require_model: bool = typer.Option(False, "--require-model",
+                                       help="fail if HF token/local model is unavailable"),
+    start_server: bool = typer.Option(True, "--start/--no-start",
+                                      help="start Forge server after setup"),
+    verify: bool = typer.Option(True, "--verify/--no-verify",
+                                help="verify Forge REST endpoints after start"),
+):
+    """Provision VCClient Forge end-to-end: install, PipeWire, model merge, start server."""
+    svc = _vcforge_service()
+
+    def _on_progress(stage: str, pct: float, msg: str) -> None:
+        console.print(f"  [cyan][{stage}][/cyan] {msg} ({pct * 100:.0f}%)")
+
+    result = svc.provision(
+        start_server=start_server,
+        require_model=require_model,
+        verify=verify,
+        progress_cb=_on_progress,
+    )
+    console.print_json(json.dumps(result, ensure_ascii=False))
 
 
 @vcforge_app.command("verify")

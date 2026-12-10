@@ -20,7 +20,14 @@ ok()   { printf '\033[1;32m[colab-ok]\033[0m %s\n' "$*"; }
 MOUNT_DRIVE="${MOUNT_DRIVE:-1}"
 DRIVE_DIR="${DRIVE_DIR:-RVC_Iraqi}"
 SKIP_ASSETS="${SKIP_ASSETS:-0}"
+SKIP_VCFORGE="${SKIP_VCFORGE:-0}"
 COLAB_LOCAL_WORKSPACE="${COLAB_LOCAL_WORKSPACE:-1}"
+for arg in "$@"; do
+  case "$arg" in
+    --skip-vcforge) SKIP_VCFORGE=1 ;;
+    --skip-assets) SKIP_ASSETS=1 ;;
+  esac
+done
 
 # ------------------------------------------------------------- environment --
 log "detecting execution environment"
@@ -140,6 +147,9 @@ fi
 cat > colab_wire_env.py <<EOF
 import os
 os.environ.setdefault("RVC_PLATFORM_ROOT", r"$PROJECT_ROOT")
+os.environ.setdefault("VC_FORGE_HOST", "127.0.0.1")
+os.environ.setdefault("VC_FORGE_PORT", "18888")
+os.environ.setdefault("VC_FORGE_RUNTIME_DIR", "/tmp/xdgh-colab-0")
 EOF
 if [[ -n "$DRIVE_ROOT" ]]; then
   cat >> colab_wire_env.py <<EOF
@@ -161,6 +171,9 @@ export RVC_DRIVE_ROOT="${DRIVE_ROOT}"
 export RVC_RUNS_DIR="$PROJECT_ROOT/runs"
 export RVC_MODELS_DIR="$PROJECT_ROOT/models"
 export RVC_DATA_DIR="/content/iraqi_data"
+export VC_FORGE_HOST="${VC_FORGE_HOST:-127.0.0.1}"
+export VC_FORGE_PORT="${VC_FORGE_PORT:-18888}"
+export VC_FORGE_RUNTIME_DIR="${VC_FORGE_RUNTIME_DIR:-/tmp/xdgh-colab-${UID:-0}}"
 EOF
 if [[ $GPU_INSTALLED -eq 1 ]]; then
   echo 'export UV_NO_SYNC=1   # keep GPU torch — plain uv run re-syncs to CPU wheels' >> .colab_env
@@ -187,6 +200,15 @@ if [[ -n "$GPU_VARIANT" ]]; then
     ok "GPU torch active: ${TORCH_VER:-unknown}"
   fi
 fi
+
+# ---------------------------------------------------------------- vcforge ----
+if [[ "$SKIP_VCFORGE" == "0" ]]; then
+  log "provisioning VCClient Forge (install + PipeWire + model merge + server)"
+  bash "$PROJECT_ROOT/scripts/colab/setup_vcforge_colab.sh"
+else
+  log "skipping VCClient Forge setup (SKIP_VCFORGE=1)"
+fi
+
 ok "Colab setup complete"
 echo
 echo "  next steps (in new cells):"

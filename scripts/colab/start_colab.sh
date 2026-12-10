@@ -95,16 +95,16 @@ say 'تشغيل مُثبّت Colab الأصلي من مستودع VoiceCall...'
 if [[ -f pyproject.toml && -d src/rvc_platform ]]; then
   PROJECT_DIR="$(pwd)"
   [[ -f scripts/colab/install_colab.sh ]] || fail 'ملف تثبيت Colab الأصلي غير موجود في النسخة المحلية.'
-  (cd "$PROJECT_DIR" && bash scripts/colab/install_colab.sh)
+  (cd "$PROJECT_DIR" && SKIP_VCFORGE=1 bash scripts/colab/install_colab.sh)
 elif [[ -f /content/iraqi-voice-platform/pyproject.toml && -d /content/iraqi-voice-platform/src/rvc_platform ]]; then
   PROJECT_DIR="/content/iraqi-voice-platform"
-  (cd "$PROJECT_DIR" && bash scripts/colab/install_colab.sh)
+  (cd "$PROJECT_DIR" && SKIP_VCFORGE=1 bash scripts/colab/install_colab.sh)
 elif [[ -e /content/iraqi-voice-platform ]]; then
   fail '/content/iraqi-voice-platform موجود لكنه ليس نسخة VoiceCall؛ انقله يدوياً لتجنب استبداله.'
 else
   cd /content
   curl -fsSL --proto '=https' --tlsv1.2 --retry 3 \
-    https://raw.githubusercontent.com/Alqudimi/VoiceCall/main/scripts/colab/install_colab.sh | bash
+    https://raw.githubusercontent.com/Alqudimi/VoiceCall/main/scripts/colab/install_colab.sh | SKIP_VCFORGE=1 bash
   PROJECT_DIR="/content/iraqi-voice-platform"
 fi
 
@@ -116,6 +116,12 @@ if [[ -f .colab_env ]]; then
   source ./.colab_env
 fi
 export PATH="$HOME/.local/bin:$PATH"
+
+if [[ "${SKIP_VCFORGE:-0}" != "1" ]]; then
+  [[ -f "$PROJECT_DIR/scripts/colab/setup_vcforge_colab.sh" ]] || fail 'سكربت إعداد VCClient Forge لـ Colab غير موجود.'
+  say 'تثبيت وتهيئة VCClient Forge بالكامل ودمج النموذج وتشغيل الخادم...'
+  bash "$PROJECT_DIR/scripts/colab/setup_vcforge_colab.sh" --require-model
+fi
 
 # Install Cloudflare quick-tunnel client locally (no system package changes).
 if ! command -v cloudflared >/dev/null 2>&1 || ! cloudflared --version >/dev/null 2>&1; then

@@ -126,3 +126,21 @@ rvc-platform vcforge verify       # فحص REST
 | صوت متقطع | زد `chunk_sec` أو استخدم GPU |
 | PipeWire متوقف | تبويب الخادم → زر PipeWire (user-space) — أو تجاهله: الخادم يعمل بلا أجهزة صوت محلية (الصوت عبر WebSocket) |
 | `PipeWire daemon exited early (code 234)` | أُصلح جذريًا: الضبط المرفق (`vcforge-pipewire.conf`) لا يفرض مراقب ALSA على `hw:0` ولا يفشل بغياب كرت الصوت (سبب الخروج 234 في Ubuntu 24.04/hotless). سجل الخادم الفعلي الآن يُلتقط في `logs/pipewire.log` ويظهر ضمن رسالة الخطأ، وفشل الخطوة لا يوقف الأنبوب |
+
+---
+
+## 6. سكربتات التهيئة والتشغيل الشامل عبر curl-bash لكل المنصات
+
+تمت إضافة سكربتات إعداد VCClient Forge (`setup_vcforge_*`) تستدعى تلقائيًا داخل المثبّتات ومُشغّلات البداية الكاملة لكل بيئة، وتقوم بـ: استنساخ/تحديث Forge ← مزامنة بيئة Python 3.14 ← تجهيز PipeWire (على لينكس) ← تنزيل ودمج النموذج (`ONNX`) وتعيينه افتراضيًا ← تشغيل خادم Forge (`18888`) ← متابعة تشغيل المنصة (`8320`):
+
+| المنصة | سكربت VCClient Forge | أمر التشغيل الكامل |
+|---|---|---|
+| Ubuntu | `scripts/ubuntu/setup_vcforge_ubuntu.sh` | `curl -fsSL https://raw.githubusercontent.com/Alqudimi/VoiceCall/main/scripts/ubuntu/start_ubuntu.sh \| bash` |
+| RunPod | `scripts/runpod/setup_vcforge_runpod.sh` | `curl -fsSL https://raw.githubusercontent.com/Alqudimi/VoiceCall/main/scripts/runpod/start_runpod.sh \| bash` |
+| Colab | `scripts/colab/setup_vcforge_colab.sh` | `curl -fsSL https://raw.githubusercontent.com/Alqudimi/VoiceCall/main/scripts/colab/start_colab.sh \| bash` |
+| Kaggle | `scripts/kaggle/setup_vcforge_kaggle.sh` | `curl -fsSL https://raw.githubusercontent.com/Alqudimi/VoiceCall/main/scripts/kaggle/start_kaggle.sh \| bash` |
+| Windows | `scripts\windows\setup_vcforge_windows.ps1` | `irm https://raw.githubusercontent.com/Alqudimi/VoiceCall/main/scripts/windows/start_windows.ps1 \| iex` |
+
+- السكربت المشترك الأساسي: `scripts/vcforge/setup_vcforge.sh` و`scripts/vcforge/provision_vcforge.py` (أو عبر CLI: `rvc-platform vcforge provision`).
+- لتخطي تثبيت VCClient Forge أثناء التثبيت فقط مرّر `--skip-vcforge` (أو `-SkipVcForge` في PowerShell أو `SKIP_VCFORGE=1`).
+- على Kaggle تُحفظ بيئة VCClient Forge تلقائيًا تحت `/kaggle/temp/iraqi_voice_runtime/vcclient-forge` (`VC_FORGE_ROOT`) للحفاظ على مساحة `/kaggle/working` (حد 20GB).

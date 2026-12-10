@@ -1,13 +1,25 @@
-# Iraqi Voice Studio — Windows installer (PowerShell)
-# Usage:  powershell -ExecutionPolicy Bypass -File scripts\windows\install_windows.ps1
-#         [-SkipAssets] [-GpuVariant cu118|cu126|cu128|none]
+﻿# Iraqi Voice Studio — Windows installer (PowerShell)
+# Usage:
+#   irm https://raw.githubusercontent.com/Alqudimi/VoiceCall/main/scripts/windows/install_windows.ps1 | iex
+#   powershell -ExecutionPolicy Bypass -File scripts\windows\install_windows.ps1 [-SkipAssets] [-SkipVcForge] [-GpuVariant auto|cu118|cu126|cu128|none]
 [CmdletBinding()]
 param(
   [switch]$SkipAssets = $false,
+  [switch]$SkipVcForge = $false,
   [string]$GpuVariant = "none"
 )
 $ErrorActionPreference = "Stop"
-$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+
+$ProjectRoot = $null
+if ($PSScriptRoot) {
+  $Cand = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+  if ((Test-Path (Join-Path $Cand "pyproject.toml")) -and (Test-Path (Join-Path $Cand "src\rvc_platform"))) {
+    $ProjectRoot = $Cand
+  }
+}
+if (-not $ProjectRoot -and (Test-Path "pyproject.toml") -and (Test-Path "src\rvc_platform")) {
+  $ProjectRoot = (Get-Location).Path
+}
 
 function Log($msg)  { Write-Host "[install] $msg" -ForegroundColor Cyan }
 function Ok($msg)   { Write-Host "[ok] $msg" -ForegroundColor Green }
@@ -40,6 +52,19 @@ Ensure-Command "git"  "Git.Git"    "install Git for Windows from https://git-scm
 Ensure-Command "ffmpeg" "Gyan.FFmpeg" "install ffmpeg (needed for MP3/M4A uploads; WAV works without it)"
 Ensure-Command "cloudflared" "Cloudflare.cloudflared" "optional — only needed for make tunnel"
 
+if (-not $ProjectRoot) {
+  $TargetDir = if ($env:VOICECALL_DIR) { $env:VOICECALL_DIR } else { Join-Path $HOME "iraqi-voice-platform" }
+  $RepoUrl = if ($env:IRAQI_VOICE_REPO) { $env:IRAQI_VOICE_REPO } else { "https://github.com/Alqudimi/VoiceCall.git" }
+  if ((Test-Path (Join-Path $TargetDir "pyproject.toml")) -and (Test-Path (Join-Path $TargetDir "src\rvc_platform"))) {
+    $ProjectRoot = $TargetDir
+  } else {
+    Log "cloning $RepoUrl into $TargetDir"
+    & git clone --depth 1 $RepoUrl $TargetDir
+    $ProjectRoot = $TargetDir
+  }
+}
+$env:RVC_PLATFORM_ROOT = $ProjectRoot
+
 # ---------------------------------------------------------------- python ----
 # uv manages Python 3.12 itself; a system python is NOT required.
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
@@ -67,17 +92,23 @@ if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
   if ($cudaLine) {
     $driverCuda = $cudaLine.Matches[0].Groups[1].Value
     Log "driver CUDA runtime: $driverCuda"
-    if ($HasGpu -and $GpuVariant -eq "none") {
+    if ($HasGpu -and ($GpuVariant -eq "none" -or $GpuVariant -eq "auto")) {
       # available variants for the locked torch 2.7.x: cu118 / cu126 / cu128
       # only (cu121/cu124 have no wheels for this version).
       $major = [int]($driverCuda.Split(".")[0])
       $minor = if ($driverCuda -match "\d+\.(\d+)") { [int]$Matches[1] } else { 0 }
-      if ($major -ge 13 -or ($major -eq 12 -and $minor -ge 8)) {
-        Log "suggested torch variant: cu128 (make env-gpu CUDA=cu128)"
+      $detectedVariant = if ($major -ge 13 -or ($major -eq 12 -and $minor -ge 8)) {
+        "cu128"
       } elseif ($major -eq 12 -and $minor -ge 2) {
-        Log "suggested torch variant: cu126 (make env-gpu CUDA=cu126)"
+        "cu126"
       } else {
-        Log "suggested torch variant: cu118 (make env-gpu CUDA=cu118)"
+        "cu118"
+      }
+      if ($GpuVariant -eq "auto") {
+        $GpuVariant = $detectedVariant
+        Log "auto-selected CUDA torch variant: $GpuVariant"
+      } else {
+        Log "suggested torch variant: $detectedVariant (make env-gpu CUDA=$detectedVariant)"
       }
     }
   }
@@ -115,6 +146,15 @@ if (-not $SkipAssets) {
 Log "verifying installation"
 uv run rvc-platform install check
 if (-not $SkipAssets) { uv run rvc-platform install doctor }
+
+# ---------------------------------------------------------------- vcforge ---
+if (-not $SkipVcForge -and $env:SKIP_VCFORGE -ne "1") {
+  Log "provisioning VCClient Forge (install + model merge + server)"
+  & (Join-Path $ProjectRoot "scripts\windows\setup_vcforge_windows.ps1") -ProjectRoot $ProjectRoot
+} else {
+  Log "skipping VCClient Forge setup (-SkipVcForge / SKIP_VCFORGE=1)"
+}
+
 Pop-Location
 Ok "installation complete"
 Write-Host ""

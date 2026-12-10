@@ -1,21 +1,54 @@
 #!/usr/bin/env bash
 # Iraqi Voice Studio — Ubuntu / Linux installer
-# Usage:  bash scripts/ubuntu/install_ubuntu.sh [--no-apt] [--skip-assets]
+# Usage:
+#   curl -fsSL https://raw.githubusercontent.com/Alqudimi/VoiceCall/main/scripts/ubuntu/install_ubuntu.sh | bash
+#   bash scripts/ubuntu/install_ubuntu.sh [--no-apt] [--skip-assets] [--skip-vcforge]
 # Requires: bash 4+, internet. Root not required (sudo used only for apt).
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-NO_APT=0; SKIP_ASSETS=0
+NO_APT=0; SKIP_ASSETS=0; SKIP_VCFORGE="${SKIP_VCFORGE:-0}"; ANY_UBUNTU=0
 for arg in "$@"; do
   case "$arg" in
-    --no-apt) NO_APT=1 ;; --skip-assets) SKIP_ASSETS=1 ;;
+    --no-apt) NO_APT=1 ;;
+    --skip-assets) SKIP_ASSETS=1 ;;
+    --skip-vcforge) SKIP_VCFORGE=1 ;;
+    --any-ubuntu) ANY_UBUNTU=1 ;;
   esac
 done
 
 log()  { printf '\033[1;34m[install]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
+
+# Resolve repo root cleanly for both local execution and `curl ... | bash`
+PROJECT_ROOT=""
+if [[ -f "pyproject.toml" && -d "src/rvc_platform" ]]; then
+  PROJECT_ROOT="$(pwd -P)"
+elif [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+  CANDIDATE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  if [[ -f "$CANDIDATE_ROOT/pyproject.toml" && -d "$CANDIDATE_ROOT/src/rvc_platform" ]]; then
+    PROJECT_ROOT="$CANDIDATE_ROOT"
+  fi
+fi
+if [[ -z "$PROJECT_ROOT" ]]; then
+  TARGET_DIR="${VOICECALL_DIR:-$HOME/iraqi-voice-platform}"
+  DEFAULT_REPO="${IRAQI_VOICE_REPO:-https://github.com/Alqudimi/VoiceCall.git}"
+  if [[ -f "$TARGET_DIR/pyproject.toml" && -d "$TARGET_DIR/src/rvc_platform" ]]; then
+    PROJECT_ROOT="$TARGET_DIR"
+  else
+    SUDO_BOOT=""
+    if [[ $EUID -ne 0 ]] && command -v sudo >/dev/null 2>&1; then SUDO_BOOT="sudo"; fi
+    if ! command -v git >/dev/null 2>&1 && [[ $NO_APT -eq 0 ]] && command -v apt-get >/dev/null 2>&1; then
+      log "installing git before cloning $DEFAULT_REPO"
+      $SUDO_BOOT apt-get update -y && $SUDO_BOOT apt-get install -y git curl
+    fi
+    log "cloning $DEFAULT_REPO into $TARGET_DIR"
+    git clone --depth 1 "$DEFAULT_REPO" "$TARGET_DIR"
+    PROJECT_ROOT="$TARGET_DIR"
+  fi
+fi
+cd "$PROJECT_ROOT"
+export RVC_PLATFORM_ROOT="$PROJECT_ROOT"
 
 # ---------------------------------------------------------------- system ----
 log "detecting system"
@@ -129,6 +162,15 @@ fi
 log "verifying installation"
 uv run rvc-platform install check
 [[ $SKIP_ASSETS -eq 0 ]] && uv run rvc-platform install doctor
+
+# --------------------------------------------------------------- vcforge ----
+if [[ "$SKIP_VCFORGE" == "0" ]]; then
+  log "provisioning VCClient Forge (install + PipeWire + model merge + server)"
+  bash "$PROJECT_ROOT/scripts/ubuntu/setup_vcforge_ubuntu.sh"
+else
+  log "skipping VCClient Forge setup (--skip-vcforge / SKIP_VCFORGE=1)"
+fi
+
 ok "installation complete"
 echo
 echo "  start the web interface:   make web        (or: uv run rvc-platform web)"

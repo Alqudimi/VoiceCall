@@ -110,7 +110,7 @@ cd "$PROJECT_DIR"
 [[ -f scripts/ubuntu/install_ubuntu.sh ]] || fail 'سكربت تثبيت Ubuntu الأصلي غير موجود في المستودع.'
 
 say 'تثبيت متطلبات المنصة وGPU عبر مثبت Ubuntu الأصلي...'
-bash scripts/ubuntu/install_ubuntu.sh
+bash scripts/ubuntu/install_ubuntu.sh --skip-vcforge
 export PATH="$HOME/.local/bin:$PATH"
 if command -v nvidia-smi >/dev/null 2>&1 && [[ -x .venv/bin/python ]]; then
   TORCH_CUDA="$(.venv/bin/python -c 'import torch; print(torch.version.cuda or "")' 2>/dev/null || true)"
@@ -118,6 +118,12 @@ if command -v nvidia-smi >/dev/null 2>&1 && [[ -x .venv/bin/python ]]; then
     export UV_NO_SYNC=1
     say "تثبيت PyTorch CUDA ${TORCH_CUDA} محفوظ؛ تم تعطيل إعادة مزامنة uv إلى حزم CPU."
   fi
+fi
+
+if [[ "${SKIP_VCFORGE:-0}" != "1" ]]; then
+  [[ -f scripts/runpod/setup_vcforge_runpod.sh ]] || fail 'سكربت إعداد VCClient Forge لـ RunPod غير موجود.'
+  say 'تثبيت وتهيئة VCClient Forge بالكامل ودمج النموذج وتشغيل الخادم...'
+  bash scripts/runpod/setup_vcforge_runpod.sh --require-model
 fi
 
 if ! command -v cloudflared >/dev/null 2>&1 || ! cloudflared --version >/dev/null 2>&1; then

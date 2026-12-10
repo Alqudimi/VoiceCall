@@ -148,3 +148,104 @@ def test_download_fails_without_token(project_env, monkeypatch):
     from rvc_platform.application.vcforge_service import VCForgeService
     svc = VCForgeService()
     assert svc.token_configured() is False
+
+
+def test_forge_env_isolates_outer_uv_and_venv(forge_env, monkeypatch):
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/kaggle/temp/venv")
+    monkeypatch.setenv("UV_NO_SYNC", "1")
+    monkeypatch.setenv("VIRTUAL_ENV", "/some/other/.venv")
+    monkeypatch.setenv("PYTHONHOME", "/usr/local")
+    env = forge_env.forge_env()
+    assert "UV_PROJECT_ENVIRONMENT" not in env
+    assert "UV_NO_SYNC" not in env
+    assert "VIRTUAL_ENV" not in env
+    assert "PYTHONHOME" not in env
+
+
+def test_forge_root_env_override(forge_env, monkeypatch, tmp_path):
+    custom = tmp_path / "kaggle_forge"
+    monkeypatch.setenv("VC_FORGE_ROOT", str(custom))
+    assert forge_env.root == custom
+
+
+def test_vcforge_provision_flow_and_modes(forge_env, monkeypatch):
+    from rvc_platform.application.vcforge_service import VCForgeError
+    from rvc_platform.infrastructure.paths import get_paths
+
+    calls: list[str] = []
+    monkeypatch.setattr(forge_env, "_install_or_update", lambda: calls.append("clone"))
+    monkeypatch.setattr(forge_env, "_sync_backend", lambda: calls.append("sync"))
+    monkeypatch.setattr(forge_env, "_setup_pipewire", lambda: calls.append("pipewire"))
+    monkeypatch.setattr(forge_env, "_download_model", lambda: calls.append("download"))
+    monkeypatch.setattr(forge_env, "_start_server", lambda: calls.append("start"))
+    monkeypatch.setattr(forge_env, "_import_model", lambda: calls.append("import"))
+    monkeypatch.setattr(forge_env, "verify_api", lambda: calls.append("verify") or {"ok": True, "passed": 8, "checked": 8})
+
+    res = forge_env.provision(start_server=True, require_model=True, verify=True)
+    assert res["ok"] is True
+    assert calls == ["clone", "sync", "pipewire", "download", "start", "import", "verify"]
+
+    # Without token or local .pth: non-required model still installs and starts Forge server
+    calls.clear()
+    monkeypatch.delenv("RVC_HF_TOKEN", raising=False)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    from rvc_platform.infrastructure.config import loader as cfg_loader
+    cfg_loader.reset_config()
+    pth = get_paths().models / "iraqi_voice.pth"
+    pth.unlink(missing_ok=True)
+    res2 = forge_env.provision(start_server=True, require_model=False, verify=False)
+    assert res2["ok"] is True
+    assert calls == ["clone", "sync", "pipewire", "start"]
+    assert forge_env.progress == 0.92
+
+    # Requiring model without token or local .pth fails cleanly
+    with pytest.raises(VCForgeError):
+        forge_env.provision(start_server=True, require_model=True, verify=False)
+
+
+def test_vcforge_ensure_ready_detects_preprovisioned_server(forge_env, monkeypatch):
+    monkeypatch.setattr(forge_env, "installed", lambda: True)
+    monkeypatch.setattr(forge_env, "_server_running", lambda: True)
+    monkeypatch.setattr(forge_env, "model_is_default", lambda: True)
+    forge_env.ensure_ready()
+    assert forge_env.state == "running"
+    assert forge_env.progress == 1.0
+
+
+def test_platform_vcforge_scripts_exist():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    expected = [
+        "scripts/vcforge/provision_vcforge.py",
+        "scripts/vcforge/setup_vcforge.sh",
+        "scripts/ubuntu/install_ubuntu.sh",
+        "scripts/ubuntu/setup_vcforge_ubuntu.sh",
+        "scripts/ubuntu/start_ubuntu.sh",
+        "scripts/runpod/start_runpod.sh",
+        "scripts/runpod/setup_vcforge_runpod.sh",
+        "scripts/colab/install_colab.sh",
+        "scripts/colab/start_colab.sh",
+        "scripts/colab/setup_vcforge_colab.sh",
+        "scripts/kaggle/install_kaggle.sh",
+        "scripts/kaggle/start_kaggle.sh",
+        "scripts/kaggle/setup_vcforge_kaggle.sh",
+        "scripts/windows/install_windows.ps1",
+        "scripts/windows/setup_vcforge_windows.ps1",
+        "scripts/windows/setup_vcforge_windows.cmd",
+        "scripts/windows/start_windows.ps1",
+        "scripts/windows/start_windows.cmd",
+    ]
+    for rel in expected:
+        assert (root / rel).is_file(), f"missing platform script: {rel}"
+
+    # Ensure every main launcher / installer invokes its platform VCForge setup helper
+    assert "setup_vcforge_ubuntu.sh" in (root / "scripts/ubuntu/install_ubuntu.sh").read_text(encoding="utf-8")
+    assert "setup_vcforge_ubuntu.sh" in (root / "scripts/ubuntu/start_ubuntu.sh").read_text(encoding="utf-8")
+    assert "setup_vcforge_runpod.sh" in (root / "scripts/runpod/start_runpod.sh").read_text(encoding="utf-8")
+    assert "setup_vcforge_colab.sh" in (root / "scripts/colab/install_colab.sh").read_text(encoding="utf-8")
+    assert "setup_vcforge_colab.sh" in (root / "scripts/colab/start_colab.sh").read_text(encoding="utf-8")
+    assert "setup_vcforge_kaggle.sh" in (root / "scripts/kaggle/install_kaggle.sh").read_text(encoding="utf-8")
+    assert "setup_vcforge_kaggle.sh" in (root / "scripts/kaggle/start_kaggle.sh").read_text(encoding="utf-8")
+    assert "setup_vcforge_windows.ps1" in (root / "scripts/windows/install_windows.ps1").read_text(encoding="utf-8")
+    assert "setup_vcforge_windows.ps1" in (root / "scripts/windows/start_windows.ps1").read_text(encoding="utf-8")

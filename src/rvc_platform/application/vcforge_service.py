@@ -27,6 +27,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -203,8 +204,21 @@ def _pw_package_sets() -> list[tuple[str, list[str]]]:
     ]
 
 
+def _p_non_linux() -> bool:
+    return os.name == "nt" or sys.platform == "darwin"
+
+
 def pipewire_status() -> dict[str, Any]:
     """Probe the local user-space PipeWire daemon without leaking secrets."""
+    if _p_non_linux():
+        return {
+            "installed": False,
+            "version": None,
+            "runtime_dir": str(runtime_dir()),
+            "socket": None,
+            "daemon_running": False,
+            "socket_source": "unsupported-os",
+        }
     root = pw_root()
     installed = (root / "usr/bin/pipewire").is_file()
     socket = runtime_dir() / "pipewire-0"
@@ -303,6 +317,10 @@ def install_pipewire(progress: Callable[[float, str], None] | None = None) -> di
     def _p(frac: float, msg: str) -> None:
         if progress is not None:
             progress(frac, msg)
+
+    if _p_non_linux():
+        _p(1.0, "PipeWire skipped on non-Linux OS (audio served via WebSocket/OS stack)")
+        return pipewire_status()
 
     # 0) a reachable system daemon wins — no user-space copy needed
     for sys_socket in _system_socket_paths():
@@ -457,6 +475,9 @@ class VCForgeService:
     @property
     def root(self) -> Path:
         """Directory of the vcclient-forge checkout (third_party/vcclient-forge)."""
+        override = os.environ.get("VC_FORGE_ROOT", "").strip()
+        if override:
+            return Path(override)
         return get_paths().root / "third_party" / "vcclient-forge"
 
     @property
@@ -474,11 +495,16 @@ class VCForgeService:
         touches any file on disk and never appears in API responses.
         """
         env = os.environ.copy()
+        # Forge lives in its own isolated backend/.venv (Python 3.14); never let
+        # outer platform uv/venv overrides (Kaggle/Colab/uv run) collide with it.
+        for var in ("UV_PROJECT_ENVIRONMENT", "UV_NO_SYNC", "VIRTUAL_ENV", "PYTHONHOME"):
+            env.pop(var, None)
         token = self.cfg.token_from_env()
         if token:
             env.setdefault("HF_TOKEN", token)
             env.setdefault("RVC_HF_TOKEN", token)
-        env.update(pw_env())  # PipeWire user-space runtime for audio stack
+        if not _p_non_linux():
+            env.update(pw_env())  # PipeWire user-space runtime for audio stack
         env["VC_FORGE_PORT"] = str(forge_port())
         return env
 
@@ -489,11 +515,17 @@ class VCForgeService:
         except Exception:
             server_running = False
         is_default = self.model_is_default()
+        effective_state = self.state
+        effective_progress = self.progress
+        active_thread = self._thread is not None and self._thread.is_alive()
+        if effective_state == "idle" and not active_thread and server_running and self.installed():
+            effective_state = "running"
+            effective_progress = 1.0 if is_default else 0.92
         return {
-            "state": self.state,
+            "state": effective_state,
             "step": self.step,
             "error": self.error,
-            "progress": self.progress,
+            "progress": effective_progress,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "log_tail": list(self.log_tail),
@@ -655,8 +687,14 @@ class VCForgeService:
         stopped = False
         if pid is not None and self._alive(pid):
             try:
-                os.killpg(os.getpgid(pid), 15)
-            except (ProcessLookupError, PermissionError):
+                if hasattr(os, "killpg"):
+                    os.killpg(os.getpgid(pid), 15)
+                elif os.name == "nt":
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
+                                   capture_output=True, timeout=10)
+                else:
+                    os.kill(pid, 15)
+            except (ProcessLookupError, PermissionError, OSError, subprocess.SubprocessError):
                 pass
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and self._alive(pid):
@@ -667,20 +705,95 @@ class VCForgeService:
             self.state = "stopped"
         return {"stopped": stopped or pid is None, "pid": pid}
 
-    def _pipeline_worker(self) -> None:
-        try:
-            self._log("starting VCClient Forge integration pipeline")
-            self._install_or_update()
-            self._sync_backend()
-            self._setup_pipewire()
+    def _run_pipeline(
+        self,
+        *,
+        start_server: bool = True,
+        require_model: bool = True,
+        verify: bool = False,
+        progress_cb: Callable[[str, float, str], None] | None = None,
+    ) -> dict[str, Any] | None:
+        """Execute clone → sync → PipeWire → model → server → model merge."""
+        def _emit(stage: str, pct: float, msg: str) -> None:
+            if progress_cb is not None:
+                progress_cb(stage, pct, msg)
+
+        self._log("starting VCClient Forge integration pipeline")
+        _emit("cloning", 0.02, "cloning/updating vcclient-forge")
+        self._install_or_update()
+        _emit("syncing", 0.10, "syncing vcclient-forge backend (Python 3.14)")
+        self._sync_backend()
+        _emit("pipewire", 0.46, "configuring audio runtime (PipeWire / headless)")
+        self._setup_pipewire()
+
+        pth = get_paths().models / f"{self.cfg.local_name}.pth"
+        has_local_pth = pth.is_file() and pth.stat().st_size > 0
+        model_available = False
+        if has_local_pth or self.token_configured():
+            _emit("model", 0.56, f"preparing model {self.cfg.repo_id}")
             self._download_model()
+            model_available = True
+        elif require_model:
+            raise VCForgeError(
+                "RVC_HF_TOKEN غير مضبوط والنموذج المحلي غير موجود — تعذر دمج النموذج في VCClient Forge")
+        else:
+            self._log("HF token and local model not present — starting Forge server without model merge")
+            self.progress = 0.80
+
+        verification: dict[str, Any] | None = None
+        if start_server:
+            _emit("starting", 0.82, f"starting VCClient Forge server on {forge_base_url()}")
             self._start_server()
-            self._import_model()
+            if model_available:
+                _emit("importing", 0.93, "merging/importing model into VCClient Forge (ONNX)")
+                self._import_model()
+                self.progress = 1.0
+            else:
+                self.progress = 0.92
             self.state = "running"
             self.step = ""
-            self.progress = 1.0
-            self.finished_at = time.time()
+            if verify:
+                verification = self.verify_api()
+                if not verification.get("ok") and require_model:
+                    raise VCForgeError(f"VCClient Forge API verify failed: {verification}")
             self._log("VCClient Forge is READY at " + forge_base_url())
+            _emit("running", self.progress, f"VCClient Forge ready at {forge_base_url()}")
+        else:
+            self.state = "stopped"
+            self.step = ""
+            self.progress = 0.80 if model_available else 0.55
+            _emit("stopped", self.progress, "VCClient Forge installed (server start skipped)")
+
+        self.finished_at = time.time()
+        return verification
+
+    def provision(
+        self,
+        *,
+        start_server: bool = True,
+        require_model: bool = False,
+        verify: bool = True,
+        progress_cb: Callable[[str, float, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Synchronous installer entry point: install Forge, merge model, start server."""
+        self.started_at = time.time()
+        self.finished_at = None
+        self.error = None
+        verification = self._run_pipeline(
+            start_server=start_server,
+            require_model=require_model,
+            verify=verify,
+            progress_cb=progress_cb,
+        )
+        return {
+            "ok": True,
+            "status": self.status(),
+            "verification": verification,
+        }
+
+    def _pipeline_worker(self) -> None:
+        try:
+            self._run_pipeline(start_server=True, require_model=True, verify=False)
         except Exception as exc:  # noqa: BLE001 — surfaced via status API
             self.state = "error"
             self.error = str(exc)
@@ -720,11 +833,12 @@ class VCForgeService:
     def _sync_backend(self) -> None:
         """uv sync of the forge backend on its pinned Python (>=3.14)."""
         self.state = "syncing"
-        self.step = "uv sync backend (Python 3.14 + onnxruntime)"
+        extra = os.environ.get("VC_FORGE_EXTRA", "standard").strip() or "standard"
+        self.step = f"uv sync backend (Python 3.14 + {extra})"
         self.progress = 0.10
-        self._log("uv sync --project backend --extra standard")
+        self._log(f"uv sync --project backend --extra {extra}")
         cmd = ["uv", "sync", "--project", str(self.root / "backend"),
-               "--extra", "standard", "--no-dev"]
+               "--extra", extra, "--no-dev"]
         stop_tick = threading.Event()
 
         def _tick_sync_progress() -> None:
@@ -785,20 +899,28 @@ class VCForgeService:
         self.step = f"download {self.cfg.repo_id} via RVC_HF_* env"
         self.progress = 0.56
         cfg = self.cfg
-        if not self.token_configured():
-            self._log("RVC_HF_TOKEN/HF_TOKEN not set — cannot download private model")
-            raise VCForgeError(
-                "RVC_HF_TOKEN غير مضبوط — أضف التوكن في .env أو كمتغير بيئة ثم أعد المحاولة")
         paths = get_paths()
         pth = paths.models / f"{cfg.local_name}.pth"
         index = paths.models / f"{cfg.local_name}.index"
+        pth_ready = pth.is_file() and pth.stat().st_size > 0
+        index_ready = index.is_file() and index.stat().st_size > 0
+        if not pth_ready and not self.token_configured():
+            self._log("RVC_HF_TOKEN/HF_TOKEN not set — cannot download private model")
+            raise VCForgeError(
+                "RVC_HF_TOKEN غير مضبوط — أضف التوكن في .env أو كمتغير بيئة ثم أعد المحاولة")
         # reuse the platform's already-downloaded copy (hf_model_service)
-        if not (pth.is_file() and pth.stat().st_size > 0):
+        if not pth_ready:
             self._download_hf_file(cfg.model_file, pth, 0.56, 0.72)
         else:
             self._log(f"reusing existing {pth.name} from the platform model store")
-        if not (index.is_file() and index.stat().st_size > 0):
-            self._download_hf_file(cfg.index_file, index, 0.72, 0.80)
+        if not index_ready:
+            if self.token_configured() and cfg.index_file:
+                try:
+                    self._download_hf_file(cfg.index_file, index, 0.72, 0.80)
+                except VCForgeError as exc:
+                    self._log(f"optional index file not downloaded ({exc}) — continuing with .pth")
+            else:
+                self._log(f"{index.name} not present — continuing with .pth only")
         else:
             self._log(f"reusing existing {index.name} from the platform model store")
         self.progress = 0.80
@@ -855,11 +977,22 @@ class VCForgeService:
                "--no-dev", "python", str(self.root / "backend" / "main.py"),
                "--host", forge_host(), "--port", str(forge_port())]
         self._log("launching: " + " ".join(shlex.quote(c) for c in cmd))
-        with open(log_file, "ab") as log:
-            proc = subprocess.Popen(
-                cmd, env=self.forge_env(), stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=True, cwd=str(self.root),
+        popen_kwargs: dict[str, Any] = {
+            "env": self.forge_env(),
+            "stdout": None,
+            "stderr": subprocess.STDOUT,
+            "cwd": str(self.root),
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = (
+                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+                | getattr(subprocess, "DETACHED_PROCESS", 0x8)
             )
+        else:
+            popen_kwargs["start_new_session"] = True
+        with open(log_file, "ab") as log:
+            popen_kwargs["stdout"] = log
+            proc = subprocess.Popen(cmd, **popen_kwargs)
         self._server_proc = proc
         self._server_pid_file.parent.mkdir(parents=True, exist_ok=True)
         self._server_pid_file.write_text(str(proc.pid))
@@ -1002,8 +1135,18 @@ class VCForgeService:
 
     # ------------------------------------------------------------------ startup
     def ensure_ready(self) -> None:
-        """Startup hook: no-op unless the forge tree exists (explicit opt-in)."""
-        if self.installed() and not self._server_running():
+        """Startup hook: sync state when Forge was provisioned externally."""
+        if self.installed() and self._server_running():
+            if self.model_is_default():
+                self.state = "running"
+                self.step = ""
+                self.progress = 1.0
+                self.finished_at = time.time()
+            else:
+                self.state = "running"
+                self.progress = 0.92
+            self._log("VCClient Forge detected running on startup at " + forge_base_url())
+        elif self.installed() and not self._server_running():
             if self.model_imported() and pipewire_status()["daemon_running"]:
                 self._log("forge installed but server down — start via API/CLI")
 
