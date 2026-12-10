@@ -488,6 +488,7 @@ class VCForgeService:
             server_running = self._server_running()
         except Exception:
             server_running = False
+        is_default = self.model_is_default()
         return {
             "state": self.state,
             "step": self.step,
@@ -495,11 +496,14 @@ class VCForgeService:
             "progress": self.progress,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
+            "log_tail": list(self.log_tail),
             "forge": {
                 "root": str(self.root),
                 "installed": self.installed(),
                 "version": self.forge_version(),
+                "running": server_running,
                 "server_running": server_running,
+                "pid": self.server_pid() if server_running else None,
                 "host": forge_host(),
                 "port": forge_port(),
                 "base_url": forge_base_url(),
@@ -513,7 +517,8 @@ class VCForgeService:
                 "local_name": self.cfg.local_name,
                 "token_configured": self.token_configured(),
                 "imported": self.model_imported(),
-                "engine_default": self.model_is_default(),
+                "is_default": is_default,
+                "engine_default": is_default,
             },
         }
 
@@ -594,6 +599,56 @@ class VCForgeService:
         return {"started": True,
                 "message": "running in background; poll /api/vcforge/status"}
 
+    def start_server_only(self) -> dict[str, Any]:
+        """Start the installed Forge server (and import default model if needed)
+        without re-cloning or re-syncing."""
+        if not self.installed():
+            raise VCForgeError("Forge غير مثبت — نفّذ الإعداد الكامل أولًا")
+        if self._server_running() and self.model_is_default():
+            self.state = "running"
+            self.step = ""
+            self.progress = 1.0
+            return {"started": False, "message": "server already running",
+                    "base_url": forge_base_url()}
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return {"started": False, "message": "forge task already running"}
+            self.state = "starting"
+            self.error = None
+            self.step = "start Forge server (port " + str(forge_port()) + ")"
+            self.progress = 0.70
+            self.started_at = time.time()
+            self.finished_at = None
+            self.log_tail = []
+            self._thread = threading.Thread(
+                target=self._server_only_worker, name="vcforge-server-start", daemon=True)
+            self._thread.start()
+        return {"started": True,
+                "message": "starting Forge server in background; poll /api/vcforge/status"}
+
+    def _server_only_worker(self) -> None:
+        try:
+            self._log("starting installed VCClient Forge server")
+            self._setup_pipewire()
+            self._start_server()
+            pth = get_paths().models / f"{self.cfg.local_name}.pth"
+            if pth.is_file() and pth.stat().st_size > 0:
+                self._import_model()
+            elif not self.model_is_default() and self.token_configured():
+                self._download_model()
+                self._import_model()
+            self.state = "running"
+            self.step = ""
+            self.progress = 1.0
+            self.finished_at = time.time()
+            self._log("VCClient Forge is READY at " + forge_base_url())
+        except Exception as exc:  # noqa: BLE001
+            self.state = "error"
+            self.error = str(exc)
+            self.finished_at = time.time()
+            self._log(f"server start failed: {exc}")
+            logger.exception("VCForge server start failed")
+
     def stop(self) -> dict[str, Any]:
         """Stop the Forge server process (PipeWire daemon is left running)."""
         pid = self.server_pid()
@@ -642,8 +697,14 @@ class VCForgeService:
         root.parent.mkdir(parents=True, exist_ok=True)
         if (root / ".git").is_dir():
             self._log("updating existing forge checkout (git pull)")
-            _run(["git", "-C", str(root), "pull", "--ff-only"],
-                 env=self.forge_env(), timeout=300)
+            try:
+                _run(["git", "-C", str(root), "pull", "--ff-only"],
+                     env=self.forge_env(), timeout=120)
+            except VCForgeError as exc:
+                if self.installed():
+                    self._log(f"git pull skipped ({exc}) — using existing checkout")
+                else:
+                    raise
         elif root.exists() and any(root.iterdir()):
             # leftover non-git directory — refuse to clobber silently
             raise VCForgeError(
@@ -664,8 +725,22 @@ class VCForgeService:
         self._log("uv sync --project backend --extra standard")
         cmd = ["uv", "sync", "--project", str(self.root / "backend"),
                "--extra", "standard", "--no-dev"]
-        proc = subprocess.run(cmd, capture_output=True, text=True,
-                              env=self.forge_env(), timeout=_UV_SYNC_TIMEOUT_S)
+        stop_tick = threading.Event()
+
+        def _tick_sync_progress() -> None:
+            while not stop_tick.wait(1.0):
+                if self.progress < 0.44:
+                    self.progress = round(min(0.44, self.progress + 0.015), 3)
+
+        ticker = threading.Thread(
+            target=_tick_sync_progress, name="vcforge-sync-progress", daemon=True)
+        ticker.start()
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True,
+                                  env=self.forge_env(), timeout=_UV_SYNC_TIMEOUT_S)
+        finally:
+            stop_tick.set()
+            ticker.join(timeout=2.0)
         if proc.returncode != 0:
             tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-8:]
             raise VCForgeError(
@@ -767,6 +842,7 @@ class VCForgeService:
         self.step = "start Forge server (port " + str(forge_port()) + ")"
         self.progress = 0.82
         if self._server_running():
+            self.progress = 0.92
             self._log("Forge server already running — reusing")
             return
         # stale pid file? clean it
@@ -775,15 +851,15 @@ class VCForgeService:
             self._server_pid_file.unlink(missing_ok=True)
         log_file = get_paths().logs / "vcforge.log"
         log_file.parent.mkdir(parents=True, exist_ok=True)
-        log = open(log_file, "ab")
         cmd = ["uv", "run", "--project", str(self.root / "backend"),
                "--no-dev", "python", str(self.root / "backend" / "main.py"),
                "--host", forge_host(), "--port", str(forge_port())]
         self._log("launching: " + " ".join(shlex.quote(c) for c in cmd))
-        proc = subprocess.Popen(
-            cmd, env=self.forge_env(), stdout=log, stderr=subprocess.STDOUT,
-            start_new_session=True, cwd=str(self.root),
-        )
+        with open(log_file, "ab") as log:
+            proc = subprocess.Popen(
+                cmd, env=self.forge_env(), stdout=log, stderr=subprocess.STDOUT,
+                start_new_session=True, cwd=str(self.root),
+            )
         self._server_proc = proc
         self._server_pid_file.parent.mkdir(parents=True, exist_ok=True)
         self._server_pid_file.write_text(str(proc.pid))
@@ -819,30 +895,59 @@ class VCForgeService:
             raise VCForgeError("Forge server is not running — cannot import the model")
 
         with httpx.Client(timeout=900.0) as client:
-            models = client.get(f"{forge_base_url()}/api/models").json()
+            models_resp = client.get(f"{forge_base_url()}/api/models")
+            models = models_resp.json() if models_resp.status_code == 200 else []
+            if not isinstance(models, list):
+                models = []
             existing = next((m for m in models
-                            if m.get("name") == cfg.local_name), None)
+                            if isinstance(m, dict) and m.get("name") == cfg.local_name), None)
             if existing is not None:
                 self._log(f"model '{cfg.local_name}' already in Forge catalog "
                           f"(id={existing.get('id')}) — setting default only")
                 model_id = existing.get("id")
+                self.progress = 0.97
             else:
                 self._log("POST /api/models (multipart; Forge converts .pth → ONNX)")
-                with open(pth, "rb") as mf, open(index, "rb") as inf:
-                    resp = client.post(
-                        f"{forge_base_url()}/api/models",
-                        files={
+                stop_tick = threading.Event()
+
+                def _tick_import_progress() -> None:
+                    while not stop_tick.wait(1.0):
+                        if self.progress < 0.97:
+                            self.progress = round(min(0.97, self.progress + 0.005), 3)
+
+                ticker = threading.Thread(
+                    target=_tick_import_progress, name="vcforge-import-progress", daemon=True)
+                ticker.start()
+                try:
+                    with open(pth, "rb") as mf:
+                        files: dict[str, tuple[str, Any, str]] = {
                             "model_file": (pth.name, mf, "application/octet-stream"),
-                            "index_file": (index.name, inf, "application/octet-stream"),
-                        },
-                        data={"name": cfg.local_name},
-                    )
+                        }
+                        if index.is_file() and index.stat().st_size > 0:
+                            with open(index, "rb") as inf:
+                                files["index_file"] = (index.name, inf, "application/octet-stream")
+                                resp = client.post(
+                                    f"{forge_base_url()}/api/models",
+                                    files=files,
+                                    data={"name": cfg.local_name},
+                                )
+                        else:
+                            resp = client.post(
+                                f"{forge_base_url()}/api/models",
+                                files=files,
+                                data={"name": cfg.local_name},
+                            )
+                finally:
+                    stop_tick.set()
+                    ticker.join(timeout=2.0)
                 if resp.status_code != 201:
                     raise VCForgeError(
                         f"model import failed ({resp.status_code}): {resp.text[:400]}")
                 model_id = resp.json().get("id")
+                self.progress = 0.98
                 self._log(f"imported as model_id={model_id} (ONNX)")
             # make it the persisted default model (If-Match optimistic lock)
+            self.step = "set default model in Forge settings"
             resp = client.get(f"{forge_base_url()}/api/settings")
             etag = resp.headers.get("etag")
             settings = resp.json()
@@ -852,6 +957,7 @@ class VCForgeService:
                                json=settings, headers=headers)
             if resp2.status_code not in (200, 409):
                 raise VCForgeError(f"settings update failed ({resp2.status_code})")
+            self.progress = 0.99
             self._log(f"model_id={model_id} set as default in settings/vc_conf.json")
 
     # ------------------------------------------------------------------ misc

@@ -272,3 +272,24 @@ def test_ngrok_failure_falls_back_to_cloudflare(fake_cloudflared, fake_server,
     assert status["provider"] == "cloudflare"
     assert status["url"] == "https://demo-test-quick.trycloudflare.com"
     svc.stop()
+
+
+def test_watchdog_stops_after_verify_limit(fake_cloudflared, fake_server, tmp_path, monkeypatch):
+    """Periodic verification must stop after verify_limit checks (default 20), not loop infinitely."""
+    pm = ProcessManager(tmp_path / "logs")
+    assert TunnelService(pm, fake_server).verify_limit == 20
+
+    svc = _fast_service(pm, fake_server, watchdog_interval_s=0.05, verify_limit=3)
+    calls = {"n": 0}
+
+    def counting_verify(url: str) -> bool:
+        calls["n"] += 1
+        return True
+
+    monkeypatch.setattr(svc, "_verify_public_url", counting_verify)
+    svc.start()
+    # 1 call from _await_verified_url + up to 3 calls from _watchdog_loop
+    svc._watchdog.join(timeout=5)
+    assert not svc._watchdog.is_alive()
+    assert calls["n"] == 4
+    svc.stop()

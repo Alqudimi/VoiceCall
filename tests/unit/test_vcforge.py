@@ -12,6 +12,7 @@ def forge_env(project_env, monkeypatch, tmp_path):
     monkeypatch.setenv("VC_FORGE_RUNTIME_DIR", str(tmp_path / "xdgh"))
     from rvc_platform.application import vcforge_service as _vs
     monkeypatch.setattr(_vs, "_system_socket_paths", lambda: [])
+    monkeypatch.setattr(_vs.VCForgeService, "_server_running", lambda self: False)
     monkeypatch.setenv("RVC_HF_TOKEN", "hf-test-token")
     monkeypatch.setenv("RVC_HF_REPO", "eng7mi/Iraqi-v3")
     monkeypatch.setenv("RVC_HF_LOCAL_NAME", "iraqi_voice")
@@ -24,10 +25,14 @@ def test_vcforge_status_shape(forge_env):
     st = forge_env.status()
     assert st["state"] == "idle"
     assert st["forge"]["installed"] is False
+    assert st["forge"]["running"] is False
+    assert st["forge"]["server_running"] is False
     assert st["forge"]["port"] == 18888
     assert st["model"]["repo_id"] == "eng7mi/Iraqi-v3"
     assert st["model"]["token_configured"] is True
     assert st["model"]["imported"] is False
+    assert st["model"]["is_default"] is False
+    assert "log_tail" in st
     assert "socket" in st["pipewire"]
 
 

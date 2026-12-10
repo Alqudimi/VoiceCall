@@ -471,7 +471,33 @@ class TestCliHelpers:
 
         _terminate_group(99999999)         # no raise on dead pid
 
-    def test_stop_tunnel_without_pid_file(self, project_env):
+    def test_stop_tunnel_without_pid_file(self, project_env, monkeypatch):
         from rvc_platform.cli.main import _stop_tunnel
 
+        monkeypatch.setattr("rvc_platform.cli.main._port_open", lambda p: False)
         assert _stop_tunnel() is False
+
+    def test_start_tunnel_via_api_uses_long_timeout_and_polls_status(self, project_env, monkeypatch, capsys):
+        from rvc_platform.cli import main as cli_main
+
+        seen = []
+
+        def fake_api(port, path="/api/system", method="GET", timeout=5.0):
+            seen.append((path, method, timeout))
+            if path == "/api/tunnel/start":
+                return None  # simulate slow /start before /status confirms URL
+            if path == "/api/tunnel/status":
+                return {"running": True, "url": "https://ok-demo.trycloudflare.com", "provider": "cloudflare"}
+            return None
+
+        monkeypatch.setattr(cli_main, "_wait_for_server", lambda port: None)
+        monkeypatch.setattr(cli_main, "_api", fake_api)
+        monkeypatch.setattr(cli_main.time, "sleep", lambda s: None)
+
+        evt = cli_main._start_tunnel_via_api(8320)
+        evt.set()
+        out = capsys.readouterr().out
+        assert seen[0][0] == "/api/tunnel/start"
+        assert seen[0][2] >= 180.0
+        assert "https://ok-demo.trycloudflare.com" in out
+        assert "could not be verified" not in out

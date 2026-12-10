@@ -18,6 +18,8 @@ def client(project_env, tmp_path, monkeypatch):
     monkeypatch.setenv("VC_FORGE_RUNTIME_DIR", str(tmp_path / "xdgh"))
     from rvc_platform.application import vcforge_service as _vs
     monkeypatch.setattr(_vs, "_system_socket_paths", lambda: [])
+    monkeypatch.setattr(_vs.VCForgeService, "_server_running", lambda self: False)
+    monkeypatch.setattr(_vs.VCForgeService, "_pipeline_worker", lambda self: None)
     from rvc_platform.api.app import create_app
 
     app = create_app()
@@ -141,3 +143,17 @@ def test_vcforge_rest_proxy_502_when_down(client):
     """بروكسي REST يرجع 502 عندما يكون خادم Forge متوقفًا."""
     resp = client.get("/api/vcforge/api/api/session")
     assert resp.status_code == 502
+
+
+def test_vcforge_run_all_endpoint_and_ui_button(client):
+    """زر التشغيل الواحد + شريط التقدم الحي + مسار /api/vcforge/run-all."""
+    resp = client.post("/api/vcforge/run-all")
+    assert resp.status_code == 200
+    assert resp.json()["started"] is True
+
+    js = client.get("/static/js/pages/vcforge.js")
+    assert js.status_code == 200
+    assert "vcf-run-all" in js.text
+    assert "/vcforge/run-all" in js.text
+    assert 'const PROXY = "/vcforge/api"' in js.text
+    assert "progressBarNode" in js.text

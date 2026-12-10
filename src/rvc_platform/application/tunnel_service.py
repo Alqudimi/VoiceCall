@@ -60,6 +60,7 @@ class TunnelService:
                  verify_timeout_s: float = 40.0,
                  watchdog_interval_s: float = 10.0,
                  restart_limit: int = 12,
+                 verify_limit: int = 20,
                  provider: str = "auto",
                  ngrok_token: str = "",
                  ngrok_binary: str = "ngrok") -> None:
@@ -76,6 +77,7 @@ class TunnelService:
         self.verify_timeout_s = verify_timeout_s
         self.watchdog_interval_s = watchdog_interval_s
         self.restart_limit = restart_limit
+        self.verify_limit = max(1, int(verify_limit))
         # provider resolution: auto -> ngrok (token present) else cloudflare
         self.provider = provider
         self.ngrok_token = ngrok_token
@@ -183,6 +185,10 @@ class TunnelService:
         while time.time() < deadline:
             if self._verify_public_url(url):
                 return True
+            if self.active_provider == "cloudflare":
+                proc = self.pm.get(self._proc_name())
+                if proc is not None and not proc.is_running():
+                    return False
             time.sleep(2.0)
         return False
 
@@ -349,7 +355,8 @@ class TunnelService:
     # ------------------------------------------------------------------ watchdog
     def _ensure_watchdog(self) -> None:
         with self._lock:
-            if self._watchdog and self._watchdog.is_alive():
+            if (self._watchdog and self._watchdog.is_alive()
+                    and self._watchdog is not threading.current_thread()):
                 return
             self._stop_evt.clear()
             self._watchdog = threading.Thread(
@@ -360,18 +367,28 @@ class TunnelService:
     def _watchdog_loop(self) -> None:
         """Restart the tunnel (either provider) if it dies or the URL stops answering.
 
-        Colab realities this covers: the VM's network route to the provider's
-        edge drops silently, the tunnel client crashes on its own, or the edge
-        de-registers the hostname while the process still looks alive.
-        Every restart produces a NEW URL — callers read status()["url"].
+        Verification runs up to ``self.verify_limit`` (default 20) times rather
+        than polling infinitely once the tunnel is confirmed stable.
         """
+        checks = 0
         while not self._stop_evt.wait(self.watchdog_interval_s):
+            if checks >= self.verify_limit:
+                logger.info(
+                    "tunnel verification completed (%s/%s checks) — stopping periodic checks",
+                    checks, self.verify_limit)
+                return
+            checks += 1
             try:
                 proc = self.pm.get(self._proc_name())
                 alive = bool(proc and proc.is_running())
                 url = self.url
                 healthy = alive and url and self._verify_public_url(url)
                 if healthy:
+                    if checks >= self.verify_limit:
+                        logger.info(
+                            "tunnel verification completed (%s/%s checks) — stopping periodic checks",
+                            checks, self.verify_limit)
+                        return
                     continue
                 if not alive:
                     reason = "process died"
@@ -391,6 +408,7 @@ class TunnelService:
                 try:
                     self.stop()
                     self.start()
+                    return
                 except TunnelError as exc:
                     logger.warning("tunnel restart attempt failed: %s", exc)
                     time.sleep(5.0)

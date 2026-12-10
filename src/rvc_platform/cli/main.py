@@ -63,13 +63,14 @@ def _auth_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
-def _api(port: int, path: str = "/api/system", method: str = "GET") -> dict | None:
+def _api(port: int, path: str = "/api/system", method: str = "GET",
+         timeout: float = 5.0) -> dict | None:
     try:
         import httpx
 
         resp = httpx.request(
             method, f"http://127.0.0.1:{port}{path}",
-            timeout=5.0, headers=_auth_headers(),
+            timeout=timeout, headers=_auth_headers(),
         )
         return resp.json() if resp.status_code < 500 else None
     except Exception:
@@ -1079,13 +1080,30 @@ def _start_tunnel_via_api(port: int):
     watchdog restarts) until the server exits."""
     import threading
 
+    from rvc_platform.infrastructure.config.loader import get_config
+
+    cfg = get_config().tunnel
+    start_timeout = max(
+        180.0,
+        float(cfg.start_timeout_s) + float(cfg.verify_timeout_s) * int(cfg.retries) + 20.0,
+    )
     # let the app come up before poking the API
     _wait_for_server(port)
-    result = _api(port, "/api/tunnel/start", method="POST")
+    result = _api(port, "/api/tunnel/start", method="POST", timeout=start_timeout)
+    if not (result and result.get("url")):
+        # If /start returned early or timed out while DNS propagation was finishing,
+        # poll /status briefly before declaring the tunnel unreachable.
+        for _ in range(6):
+            time.sleep(3.0)
+            st = _api(port, "/api/tunnel/status", timeout=5.0)
+            if st and st.get("url"):
+                result = st
+                break
     stop_evt = threading.Event()
+    initial_url = result.get("url") if result else None
 
     def _monitor():
-        last_url = None
+        last_url = initial_url
         while not stop_evt.wait(30.0):
             status = _api(port, "/api/tunnel/status") or {}
             url = status.get("url")
@@ -1097,10 +1115,10 @@ def _start_tunnel_via_api(port: int):
                 console.print("[yellow]tunnel lost — watchdog is recovering it…[/yellow]")
                 last_url = None
 
-    if result and result.get("url"):
+    if initial_url:
         console.print(
             f"[green]public URL ({result.get('provider', 'tunnel')}, verified): "
-            f"{result['url']}[/green]")
+            f"{initial_url}[/green]")
         thread = threading.Thread(target=_monitor, daemon=True)
         thread.start()
     else:

@@ -43,6 +43,7 @@ def forge_status(request: Request):
 
 # ---------------------------------------------------------------- setup
 @router.post("/setup")
+@router.post("/run-all")
 def forge_setup(request: Request):
     return _unit(request).start()
 
@@ -66,13 +67,10 @@ def forge_server_start(request: Request):
     unit = _unit(request)
     if not unit.installed():
         raise HTTPException(status_code=409, detail="Forge غير مثبت — نفّذ /api/vcforge/setup أولاً")
-    if unit._server_running():
-        return {"started": False, "message": "server already running",
-                "base_url": forge_base_url()}
-    # run the launch path synchronously enough for API semantics:
-    # reuse pipeline worker which is idempotent per-step
-    resp = unit.start()
-    return resp
+    try:
+        return unit.start_server_only()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)[:400]) from exc
 
 
 @router.post("/server/stop")

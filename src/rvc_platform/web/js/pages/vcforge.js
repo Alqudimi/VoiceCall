@@ -18,7 +18,7 @@
 
 import { S } from "../core/i18n.js";
 import { initShell } from "../core/shell.js";
-import { get, post, del, liveData } from "../core/api.js";
+import { API_BASE, get, post, del, getToken, liveData } from "../core/api.js";
 import {
   el, clear, icon, qs, fmtMB, fmtTime, copyText, setBusy, saveLocal, loadLocal,
 } from "../core/dom.js";
@@ -28,8 +28,25 @@ const root = initShell();
 
 /* ------------------------------ ثوابت ------------------------------ */
 
-const PROXY = "/api/vcforge/api";      /* وكيل REST → Forge */
+const PROXY = "/vcforge/api";          /* وكيل REST → Forge عبر api.js (/api/vcforge/api) */
+const PROXY_FETCH = `${API_BASE}${PROXY}`;
 const POLL_MS = 4000;
+const FAST_POLL_MS = 1000;
+const ACTIVE_STATES = new Set(["cloning", "syncing", "pipewire", "model", "starting", "importing"]);
+
+const isForgeRunning = (u) => Boolean(u?.forge?.running ?? u?.forge?.server_running);
+const isModelDefault = (u) => Boolean(u?.model?.is_default ?? u?.model?.engine_default);
+
+async function proxyFetch(path, options = {}) {
+  const headers = Object.assign({}, options.headers || {});
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return fetch(`${PROXY_FETCH}${path}`, {
+    credentials: options.credentials || "same-origin",
+    ...options,
+    headers,
+  });
+}
 
 const F0_METHODS = ["rmvpe", "crepe", "fcpe", "pm", "harvest", "dio"];
 const INPUT_MODES = ["client", "host"];
@@ -131,19 +148,55 @@ root.append(
 
 /* ------------------------------ شريط الحالة العلوي ------------------------------ */
 
-const quickStartBtn = el("button", { class: "btn sm", type: "button" },
-  [icon("play", 14), S("إعداد الوحدة الكامل", "Full setup")]);
-quickStartBtn.addEventListener("click", async () => {
-  if (!(await confirmDialog(S(
-    "سيشغّل المسار الكامل: استنساخ Forge → تثبيت → PipeWire → تنزيل النموذج → تشغيل الخادم. متابعة؟",
-    "This runs the full path: clone Forge → install → PipeWire → model download → start server. Continue?",
-  )))) return;
-  setBusy(quickStartBtn, true, S("جارٍ الإعداد…", "Setting up…"));
+function progressBarNode(u, { compact = false } = {}) {
+  const pct = Math.max(0, Math.min(100, Math.round((u?.progress || 0) * 100)));
+  const st = u?.state || "idle";
+  const cls = st === "running" ? "ok" : st === "error" ? "warn" : "";
+  const active = ACTIVE_STATES.has(st);
+  const stepText = u?.step
+    ? u.step
+    : st === "running"
+      ? S("اكتمل الإعداد ودمج النموذج وتشغيل الخادم بالكامل ✓", "Setup, model import & server ready ✓")
+      : st === "error"
+        ? S("توقف المسار عند خطأ", "Pipeline stopped with error")
+        : S("جاهز للتشغيل بضغطة واحدة", "Ready for one-click launch");
+  const lastLog = Array.isArray(u?.log_tail) && u.log_tail.length
+    ? u.log_tail[u.log_tail.length - 1]
+    : "";
+
+  return el("div", { class: "stack tight", style: compact ? "margin-top:10px" : "margin-top:6px" }, [
+    el("div", { class: "progress-label" }, [
+      el("span", {}, [active ? `${S("جارٍ التنفيذ", "Running")}: ${stepText}` : stepText]),
+      el("span", { class: "latin" }, [`${pct}%`]),
+    ]),
+    el("div", { class: "progress" }, [
+      el("div", { class: `fill ${cls}`, style: `width:${pct}%` }),
+    ]),
+    compact && lastLog
+      ? el("div", { class: "small dim latin", style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, [lastLog])
+      : null,
+  ]);
+}
+
+const runAllBtn = el("button", { class: "btn primary sm", id: "vcf-run-all", type: "button" },
+  [icon("bolt", 14), S("إعداد ودمج وتشغيل الكل", "Setup, import & start all")]);
+runAllBtn.addEventListener("click", async () => {
+  if (!(await confirmDialog({
+    title: S("تشغيل وحدة VCClient Forge بالكامل", "Run full VCClient Forge setup"),
+    message: S(
+      "سيقوم هذا الزر بإعداد الوحدة بالكامل (استنساخ وتثبيت Forge + PipeWire) ثم تنزيل ودمج النموذج وتشغيل الخادم بالكامل مع متابعة حية للتقدم. متابعة؟",
+      "This runs full setup (clone & sync Forge + PipeWire), imports the model, and starts the full server with live progress. Continue?",
+    ),
+    confirmText: S("بدء التشغيل الكامل", "Start full setup"),
+  }))) return;
+  setBusy(runAllBtn, true, S("جارٍ التشغيل الكامل…", "Running all…"));
   try {
-    const res = await post("/vcforge/setup", {});
-    toast(res.message || S("بدأ الإعداد — تابع التقدم في تبويب الحالة.", "Setup started — watch the status tab."), "ok");
+    const res = await post("/vcforge/run-all", {});
+    toast(res.message || S("بدأ الإعداد ودمج النموذج وتشغيل الخادم — تابع التقدم الحي أدناه.", "Full setup, model import & server start launched."), "ok");
+    await refreshUnit();
+    scheduleFastPoll();
   } catch (err) { toast(err.message, "error"); }
-  finally { setBusy(quickStartBtn, false); }
+  finally { setBusy(runAllBtn, false); }
 });
 
 const serverBtn = el("button", { class: "btn ghost sm", type: "button" }, [icon("server", 14), S("خادم Forge", "Forge server")]);
@@ -153,7 +206,7 @@ serverBtn.addEventListener("click", () => {
   updateTabStrip(); renderPanel();
 });
 
-const stripCard = card("puzzle", S("حالة الوحدة", "Unit status"), "", el("div", { class: "row tight" }, [quickStartBtn, serverBtn]));
+const stripCard = card("puzzle", S("حالة الوحدة", "Unit status"), "", el("div", { class: "row tight" }, [runAllBtn, serverBtn]));
 root.append(stripCard.box);
 
 /* ------------------------------ التبويبات ------------------------------ */
@@ -204,14 +257,7 @@ function renderStatus() {
   if (!u) { box.append(loading(S("جارٍ جلب الحالة…", "Loading status…"))); return box; }
 
   /* خط الأنابيب */
-  const prog = el("div", { class: "progress" }, [
-    el("div", { class: "bar-label" }, [
-      S(`الخطوة: ${u.step || "—"}`, `Step: ${u.step || "—"}`),
-    ]),
-    el("div", { class: "progress" }, [
-      el("div", { class: "progress-bar", style: `width:${Math.round((u.progress || 0) * 100)}%` }),
-    ]),
-  ]);
+  const prog = progressBarNode(u);
   box.append(el("div", { class: "card" }, [
     el("div", { class: "card-head" }, [
       el("div", { class: "card-title" }, [
@@ -231,10 +277,11 @@ function renderStatus() {
 
   /* بطاقات kpi */
   const f = u.forge || {}, m = u.model || {}, pw = u.pipewire || {};
+  const running = isForgeRunning(u);
   const kpis = el("div", { class: "kpis" }, [
     el("div", { class: "kpi" }, [
       el("span", { class: "kpi-label" }, [S("خادم Forge", "Forge server")]),
-      el("span", { class: "kpi-value" }, [f.running ? S("يعمل", "UP") : S("متوقف", "DOWN")]),
+      el("span", { class: "kpi-value" }, [running ? S("يعمل", "UP") : S("متوقف", "DOWN")]),
       el("span", { class: "kpi-sub latin" }, [f.base_url || `:${f.port || 18888}`]),
     ]),
     el("div", { class: "kpi" }, [
@@ -261,7 +308,7 @@ function renderStatus() {
     kv(S("مستودع HF", "HF repo"), m.repo_id || "—"),
     kv(S("الاسم المحلي", "Local name"), m.local_name || "iraqi_voice"),
     kv(S("التوكن", "Token"), m.token_configured ? S("مضبوط ✓", "set ✓") : S("غير مضبوط", "not set")),
-    kv(S("افتراضي في Forge", "Forge default"), m.is_default ? S("نعم ✓", "yes ✓") : S("لا", "no")),
+    kv(S("افتراضي في Forge", "Forge default"), isModelDefault(u) ? S("نعم ✓", "yes ✓") : S("لا", "no")),
     kv(S("نقطة خادم Forge", "Forge endpoint"), f.base_url || `http://127.0.0.1:${f.port || 18888}`),
   );
   box.append(detailCard.box);
@@ -281,14 +328,17 @@ function renderServer() {
   const box = el("div", { class: "stack" });
   const u = state.unit || {};
   const f = u.forge || {};
+  const running = isForgeRunning(u);
 
   const startBtn = el("button", { class: "btn", type: "button" }, [icon("play", 14), S("تشغيل خادم Forge", "Start Forge server")]);
   startBtn.addEventListener("click", async () => {
     setBusy(startBtn, true, S("جارٍ التشغيل…", "Starting…"));
     try {
       const res = await post("/vcforge/server/start", {});
-      toast(res.message || (res.started ? S("شُغّل الخادم.", "Server started.") : S("الخادم يعمل أصلًا.", "Server already running.")), "ok");
-      await refreshUnit(); renderPanel();
+      toast(res.message || (res.started ? S("بدأ تشغيل الخادم — تابع التقدم الحي أعلاه.", "Server starting — watch live progress above.") : S("الخادم يعمل أصلًا.", "Server already running.")), "ok");
+      await refreshUnit();
+      scheduleFastPoll();
+      renderPanel();
     } catch (err) { toast(err.message, "error"); }
     finally { setBusy(startBtn, false); }
   });
@@ -328,10 +378,10 @@ function renderServer() {
   });
 
   const srvCard = card("server", S("تشغيل خادم VCClient Forge", "VCClient Forge server control"),
-    f.running ? S("يعمل الآن", "running") : S("متوقف", "stopped"),
+    running ? S("يعمل الآن", "running") : S("متوقف", "stopped"),
     el("div", { class: "row tight" }, [startBtn, stopBtn]));
   srvCard.body.append(
-    kv(S("الحالة", "State"), f.running ? S("يعمل ✓", "UP ✓") : S("متوقف", "down")),
+    kv(S("الحالة", "State"), running ? S("يعمل ✓", "UP ✓") : S("متوقف", "down")),
     kv(S("النقطة", "Endpoint"), f.base_url || `http://127.0.0.1:${f.port || 18888}`),
     kv(S("الإصدار", "Version"), f.version || "—"),
     kv(S("بايثون", "Python"), f.python || "—"),
@@ -365,7 +415,7 @@ function renderServer() {
 
 function renderModels() {
   const box = el("div", { class: "stack" });
-  if (!state.unit?.forge?.running) {
+  if (!isForgeRunning(state.unit)) {
     box.append(el("div", { class: "notice warn" }, [
       icon("alert", 16),
       S("خادم Forge غير مشغّل — شغّله من تبويب الخادم لعرض النماذج.", "Forge server is down — start it from the Server tab to list models."),
@@ -400,7 +450,7 @@ function renderModels() {
         row.append(
           el("td", {}, [
             el("div", { class: "row tight", style: "gap:8px" }, [
-              m.has_icon ? el("img", { src: `${PROXY}/api/models/${m.id}/icon`, style: "width:24px;height:24px;border-radius:4px", alt: "" }) : null,
+              m.has_icon ? el("img", { src: `${PROXY_FETCH}/api/models/${m.id}/icon`, style: "width:24px;height:24px;border-radius:4px", alt: "" }) : null,
               el("strong", {}, [m.name]),
             ]),
             el("div", { class: "latin kpi-sub" }, [m.id]),
@@ -470,7 +520,7 @@ const SETTINGS_FIELDS = [
 
 function renderSettings() {
   const box = el("div", { class: "stack" });
-  if (!state.unit?.forge?.running) {
+  if (!isForgeRunning(state.unit)) {
     box.append(el("div", { class: "notice warn" }, [
       icon("alert", 16),
       S("خادم Forge غير مشغّل — الإعدادات تُقرأ وتُكتب عبر خادم Forge نفسه.", "Forge server is down — settings are read/written through the Forge server itself."),
@@ -550,7 +600,7 @@ async function saveSettings(patch) {
   /* قراءة-تعديل-كتابة مع If-Match — نفس تحقق التسليم الفعلي */
   const cur = { ...state.settings, ...patch };
   const headers = state.etag ? { "If-Match": state.etag } : {};
-  const res = await fetch(`${PROXY}/api/settings`, {
+  const res = await proxyFetch("/api/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(cur),
@@ -567,7 +617,7 @@ async function saveSettings(patch) {
 
 function renderSession() {
   const box = el("div", { class: "stack" });
-  if (!state.unit?.forge?.running) {
+  if (!isForgeRunning(state.unit)) {
     box.append(el("div", { class: "notice warn" }, [
       icon("alert", 16),
       S("شغّل خادم Forge أولًا لبدء جلسة تحويل لحظية.", "Start the Forge server first to begin a realtime session."),
@@ -639,7 +689,7 @@ function renderSession() {
     if (!snap.input_mode) snap.input_mode = "client";
     if (!snap.compute_device_id && snap.compute_device_id !== 0) snap.compute_device_id = 0;
     try {
-      const res = await fetch(`${PROXY}/api/session`, {
+      const res = await proxyFetch("/api/session", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(snap),
@@ -664,7 +714,7 @@ function renderSession() {
   startBtn.addEventListener("click", async () => {
     const snap = { model_id: state.settings?.model_id || state.models[0]?.id, input_mode: "client", compute_device_id: 0 };
     try {
-      const res = await fetch(`${PROXY}/api/session`, {
+      const res = await proxyFetch("/api/session", {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(snap),
       });
       if (res.status === 202) {
@@ -693,7 +743,7 @@ function renderSession() {
 
 function renderDevices() {
   const box = el("div", { class: "stack" });
-  if (!state.unit?.forge?.running) {
+  if (!isForgeRunning(state.unit)) {
     box.append(el("div", { class: "notice warn" }, [
       icon("alert", 16),
       S("شغّل خادم Forge لعرض الأجهزة.", "Start the Forge server to list devices."),
@@ -765,7 +815,7 @@ function renderLogs() {
   });
   const refreshBtn = el("button", { class: "btn ghost sm", type: "button" }, [icon("refresh", 13), S("تحديث", "Refresh")]);
   refreshBtn.addEventListener("click", async () => {
-    try { state.logs = await fetch(`${PROXY}/api/logs`).then((r) => r.text()); renderPanel(); }
+    try { state.logs = await proxyFetch("/api/logs").then((r) => r.text()); renderPanel(); }
     catch (err) { toast(err.message, "error"); }
   });
   logsCard.body.append(el("div", { class: "row tight" }, [copyBtn, refreshBtn]));
@@ -824,15 +874,39 @@ function renderPanel() {
   panel.append(tab());
 }
 
+let fastPollTimer = null;
+
+function scheduleFastPoll() {
+  clearTimeout(fastPollTimer);
+  if (ACTIVE_STATES.has(state.unit?.state)) {
+    fastPollTimer = setTimeout(async () => {
+      await refreshUnit();
+      scheduleFastPoll();
+    }, FAST_POLL_MS);
+  }
+}
+
 async function refreshUnit() {
+  const wasRunning = isForgeRunning(state.unit);
   try {
     state.unit = await get("/vcforge/status");
     renderStrip();
-  } catch { state.unit = null; }
+    const nowRunning = isForgeRunning(state.unit);
+    if (!wasRunning && nowRunning) {
+      await loadForgeData();
+      renderPanel();
+    } else if (state.activeTab === "status" || state.activeTab === "server") {
+      renderPanel();
+    }
+    if (ACTIVE_STATES.has(state.unit?.state)) scheduleFastPoll();
+  } catch {
+    state.unit = null;
+    renderStrip();
+  }
 }
 
 async function loadForgeData() {
-  if (!state.unit?.forge?.running) return;
+  if (!isForgeRunning(state.unit)) return;
   await Promise.all([
     loadModels(), loadSettings(), loadSession(), loadDevices(), loadLogs(),
   ]).catch(() => { /* بعض النداءات قد تفشل — تُعرض الحالة الفارغة */ });
@@ -844,7 +918,7 @@ async function loadModels() {
 
 async function loadSettings() {
   try {
-    const res = await fetch(`${PROXY}/api/settings`);
+    const res = await proxyFetch("/api/settings");
     state.settings = await res.json();
     state.etag = res.headers.get("etag");
   } catch { state.settings = null; }
@@ -863,7 +937,7 @@ async function loadDevices() {
 }
 
 async function loadLogs() {
-  try { state.logs = await fetch(`${PROXY}/api/logs`).then((r) => r.text()); } catch { state.logs = ""; }
+  try { state.logs = await proxyFetch("/api/logs").then((r) => r.text()); } catch { state.logs = ""; }
 }
 
 function renderStrip() {
@@ -875,21 +949,24 @@ function renderStrip() {
     ]));
     return;
   }
-  const f = u.forge || {}, m = u.model || {}, pw = u.pipewire || {};
+  const m = u.model || {}, pw = u.pipewire || {};
+  const running = isForgeRunning(u);
   stripCard.body.append(
     el("div", { class: "chip-row" }, [
       stateBadge(u.state),
-      badge(f.running, S("خادم: يعمل", "server: UP"), S("خادم: متوقف", "server: down")),
+      badge(running, S("خادم: يعمل", "server: UP"), S("خادم: متوقف", "server: down")),
       badge(m.imported, S("نموذج: مُدمج", "model: imported"), S("نموذج: —", "model: —")),
       badge(pw.daemon_running, S("PipeWire: نشِط", "PipeWire: active"), S("PipeWire: متوقف", "PipeWire: down")),
     ]),
+    progressBarNode(u, { compact: true }),
+    u.error ? el("div", { class: "notice danger", style: "margin-top:8px" }, [icon("alert", 16), u.error]) : null,
     el("div", { class: "row tight", style: "gap:10px;margin-top:6px" }, [
       el("span", { class: "kpi-sub" }, [S("آخر تحديث: ", "updated: "), fmtTime(Date.now())]),
     ]),
   );
 }
 
-/* استقصاء دوري لحالة الوحدة (خفيف) — يعيد رسم الشريط فقط */
+/* استقصاء دوري لحالة الوحدة — يحدّث الشريط والتبويب النشط */
 const stopUnit = liveData("vcforge.unit", null, refreshUnit, POLL_MS);
 
 /* الإقلاع */
@@ -897,7 +974,10 @@ const stopUnit = liveData("vcforge.unit", null, refreshUnit, POLL_MS);
   await refreshUnit();
   renderStrip();
   renderPanel();
-  if (state.unit?.forge?.running) await loadForgeData().then(renderPanel);
+  if (isForgeRunning(state.unit)) await loadForgeData().then(renderPanel);
 })();
 
-window.addEventListener("pagehide", () => { stopUnit(); }, { once: true });
+window.addEventListener("pagehide", () => {
+  clearTimeout(fastPollTimer);
+  stopUnit();
+}, { once: true });

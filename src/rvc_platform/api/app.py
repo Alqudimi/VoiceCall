@@ -230,6 +230,7 @@ def create_app() -> FastAPI:
         verify_timeout_s=config.tunnel.verify_timeout_s,
         watchdog_interval_s=config.tunnel.watchdog_interval_s,
         restart_limit=config.tunnel.restart_limit,
+        verify_limit=config.tunnel.verify_limit,
     )
 
     system_service = SystemService(
