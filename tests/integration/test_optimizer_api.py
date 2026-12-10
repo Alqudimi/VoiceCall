@@ -253,3 +253,96 @@ def test_optimizer_full_api_loop(opt_client, synthetic_model_file, mock_hubert):
     # 9) old endpoints unaffected
     assert opt_client.get("/api/system").status_code == 200
     assert opt_client.get("/api/convert/history").status_code == 200
+
+
+def test_optimizer_default_reference_uses_iraqi_voice_dataset_and_ui_recorder(
+    opt_client, project_env, synthetic_model_file, mock_hubert,
+):
+    """صوت المتحدث الأصلي الافتراضي يأخذ جميع أصوات المسار iraqi_voice تلقائياً
+    مع حماية ملفات البيانات من الحذف وتوفر خيار التسجيل المباشر في الواجهة."""
+    ds_root = project_env / "iraqi_voice"
+    sub = ds_root / "nested"
+    sub.mkdir(parents=True, exist_ok=True)
+    (ds_root / "clip_1.wav").write_bytes(_ref_wav_bytes(150.0, seed=11))
+    (sub / "clip_2.wav").write_bytes(_ref_wav_bytes(155.0, seed=12))
+
+    with open(synthetic_model_file, "rb") as fh:
+        up = opt_client.post(
+            "/api/models/upload",
+            files={"file": ("ds_opt_model.pth", fh, "application/octet-stream")},
+        )
+    assert up.status_code == 200
+    model_name = up.json()["registered"]["name"]
+    assert opt_client.post(f"/api/models/{model_name}/load").status_code == 200
+
+    # List default reference samples -> populated from project_env/iraqi_voice
+    refs = opt_client.get(
+        f"/api/optimizer/reference-samples?model_name={model_name}&profile_name=default"
+    )
+    assert refs.status_code == 200
+    body = refs.json()
+    assert body["from_dataset"] is True
+    assert body["dataset_dir"] == str(ds_root)
+    assert len(body["samples"]) == 2
+    assert {s["source"] for s in body["samples"]} == {"dataset"}
+
+    # Dataset reference audio streams cleanly & cannot be deleted
+    sid = body["samples"][0]["id"]
+    audio = opt_client.get(
+        f"/api/optimizer/reference-samples/audio?model_name={model_name}"
+        f"&profile_name=default&sample_id={sid}"
+    )
+    assert audio.status_code == 200
+    assert audio.headers["content-type"].startswith("audio/")
+
+    del_resp = opt_client.delete(
+        f"/api/optimizer/reference-samples/{sid}?model_name={model_name}&profile_name=default"
+    )
+    assert del_resp.status_code == 400
+    assert (ds_root / "clip_1.wav").is_file()
+
+    # Starting optimization directly builds default profile from dataset files
+    inp = opt_client.post(
+        "/api/optimizer/input",
+        files={"file": ("direct_recording.wav", _input_wav_bytes(), "audio/wav")},
+    )
+    assert inp.status_code == 200
+    start_resp = opt_client.post(
+        "/api/optimizer/start",
+        data={
+            "model_name": model_name,
+            "input_path": inp.json()["stored"]["path"],
+            "profile_name": "default",
+            "mode": "quick",
+            "max_trials": "4",
+            "strategy": "builtin",
+            "pitch_policy": "preserve",
+            "f0_methods_json": '["pm"]',
+            "weights_json": "{}",
+        },
+    )
+    assert start_resp.status_code == 200
+    session_id = start_resp.json()["session_id"]
+    assert session_id
+
+    import time
+
+    deadline = time.time() + 420
+    last = {}
+    while time.time() < deadline:
+        st = opt_client.get("/api/optimizer/status").json()
+        last = st
+        if st["phase"] in ("completed", "failed", "stopped"):
+            break
+        time.sleep(0.4)
+    assert last["phase"] == "completed", f"phase={last.get('phase')}"
+    profs = opt_client.get(f"/api/optimizer/profiles?model_name={model_name}").json()["profiles"]
+    assert any(p["name"] == "default" and p["n_samples"] == 2 for p in profs)
+
+    # Verify UI serves the direct recording modal button and success banner
+    js = opt_client.get("/static/js/pages/optimizer.js")
+    assert js.status_code == 200
+    assert "opt-input-record" in js.text
+    assert "openDirectRecordModal" in js.text
+    assert "تم الأخذ بنجاح" in js.text
+    assert "encodeWavFile" in js.text

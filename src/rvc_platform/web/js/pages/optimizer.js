@@ -18,7 +18,7 @@ import {
 import {
   el, icon, qsa, clear, fmtNum, fmtMB, fmtTime, clamp, setBusy,
 } from "../core/dom.js";
-import { toast, confirmDialog } from "../core/ui.js";
+import { toast, confirmDialog, openModal } from "../core/ui.js";
 import { chartShell, lineChart } from "../core/charts.js";
 
 /* ------------------------------ ثوابت ------------------------------ */
@@ -185,6 +185,10 @@ const state = {
   loadedModel: null,
   profiles: [],
   samples: [],
+  samplesFromDataset: false,
+  datasetDir: null,
+  showAllSamples: false,
+  autoAnalyzedModels: new Set(),
   inputAudios: [],        // [{file, path, duration}]
   settings: null,         // /convert/settings
   capabilities: null,
@@ -488,16 +492,20 @@ function buildInputsBody() {
   ]));
 
   /* الصوت المراد تحويله */
-  ui.inputUpload = el("button", { class: "btn block", type: "button", id: "opt-input-upload" }, [
+  ui.inputUpload = el("button", { class: "btn grow", type: "button", id: "opt-input-upload" }, [
     icon("upload", 15), " ", S("اختيار ملف/ملفات صوتية للتحسين", "Choose audio file(s) to optimize"),
+  ]);
+  ui.inputRecord = el("button", { class: "btn grow", type: "button", id: "opt-input-record" }, [
+    icon("mic", 15), " ", S("التسجيل المباشر", "Direct recording"),
   ]);
   ui.inputFile = el("input", { type: "file", accept: AUDIO_ACCEPT, multiple: true, id: "opt-input-file", class: "hidden" });
   ui.inputInfo = el("div", { id: "opt-input-info", class: "stack tight" });
   body.append(el("div", { class: "field" }, [
     el("label", {}, [
-      S("الصوت المراد تحويله (يمكن اختيار عدة تسجيلات — يُفضّل 3+)", "Audio to convert (multiple recordings allowed — 3+ recommended)"),
+      S("الصوت المراد تحويله (رفع ملفات أو تسجيل مباشر — يُفضّل 3+)", "Audio to convert (upload files or direct mic record)"),
     ]),
-    ui.inputUpload, ui.inputFile, ui.inputInfo,
+    el("div", { class: "row", style: "gap:8px;flex-wrap:wrap" }, [ui.inputUpload, ui.inputRecord]),
+    ui.inputFile, ui.inputInfo,
     el("span", { class: "hint" }, [
       S(
         "تسجيلات متعددة ⇒ تقسيم ملف-بملف للأدوار (بحث/تحقق/اختبار نهائي) — أقوى ضد التخصيص الزائد على تسجيل واحد.",
@@ -944,11 +952,15 @@ async function refreshSamples() {
   const profile = ui.profile.value || "default";
   clear(ui.refList);
   state.samples = [];
+  state.samplesFromDataset = false;
+  state.datasetDir = null;
   if (!model) return;
   try {
     const data = await get(
       `/optimizer/reference-samples?model_name=${enc(model)}&profile_name=${enc(profile)}`);
     state.samples = data.samples || [];
+    state.samplesFromDataset = Boolean(data.from_dataset);
+    state.datasetDir = data.dataset_dir || null;
   } catch { /* قائمة فارغة مقبولة */ }
   if (!state.samples.length) {
     ui.refList.append(el("span", { class: "hint" }, [
@@ -956,12 +968,45 @@ async function refreshSamples() {
     ]));
     return;
   }
-  for (const s of state.samples) {
+  if (state.samplesFromDataset) {
+    ui.refList.append(notice("ok", "wave", [
+      el("div", { class: "small" }, [
+        S(
+          `صوت المتحدث الأصلي الافتراضي: جميع أصوات قسم البيانات (${state.samples.length} ملف)`,
+          `Default original speaker: all training dataset audio (${state.samples.length} files)`,
+        ),
+      ]),
+      state.datasetDir
+        ? el("div", { class: "small muted latin ltr" }, [state.datasetDir])
+        : null,
+    ]));
+  }
+  const limit = state.showAllSamples ? state.samples.length : 12;
+  const visible = state.samples.slice(0, limit);
+  for (const s of visible) {
     ui.refList.append(sampleRow(s, model, profile));
+  }
+  if (state.samples.length > 12) {
+    const toggleBtn = el("button", { class: "btn ghost sm", type: "button" }, [
+      state.showAllSamples
+        ? S("طي القائمة", "Show fewer")
+        : S(`عرض كل العينات (${state.samples.length})`, `Show all ${state.samples.length} samples`),
+    ]);
+    toggleBtn.addEventListener("click", () => {
+      state.showAllSamples = !state.showAllSamples;
+      refreshSamples();
+    });
+    ui.refList.append(toggleBtn);
+  }
+  const hasAnalyzedProfile = state.profiles.some((p) => p.name === profile && p.n_samples > 0);
+  if (state.samplesFromDataset && profile === "default" && !hasAnalyzedProfile && !state.autoAnalyzedModels.has(model)) {
+    state.autoAnalyzedModels.add(model);
+    await analyzeReference({ silent: true });
   }
 }
 
 function sampleRow(s, model, profile) {
+  const isDataset = s.source === "dataset";
   const audioEl = el("audio", {
     controls: true, preload: "metadata", class: "hidden", style: "width:100%",
     src: audioUrl(
@@ -975,23 +1020,27 @@ function sampleRow(s, model, profile) {
     audioEl.classList.remove("hidden");
     audioEl.play().catch(() => {});
   });
-  const delBtn = el("button", {
-    class: "btn ghost sm", type: "button", title: S("حذف العينة", "Delete sample"),
-  }, [icon("trash", 13)]);
-  delBtn.addEventListener("click", async () => {
-    setBusy(delBtn, true);
-    try {
-      await del(
-        `/optimizer/reference-samples/${enc(s.id)}?model_name=${enc(model)}&profile_name=${enc(profile)}`);
-      await refreshSamples();
-      updateStartButton();
-      toast(S("حُذفت العينة.", "Sample deleted."), "ok");
-    } catch (err) {
-      toast(err.message, "error");
-    } finally {
-      setBusy(delBtn, false);
-    }
-  });
+  const delBtn = isDataset
+    ? badge(S("بيانات التدريب", "dataset"), "brand")
+    : el("button", {
+        class: "btn ghost sm", type: "button", title: S("حذف العينة", "Delete sample"),
+      }, [icon("trash", 13)]);
+  if (!isDataset) {
+    delBtn.addEventListener("click", async () => {
+      setBusy(delBtn, true);
+      try {
+        await del(
+          `/optimizer/reference-samples/${enc(s.id)}?model_name=${enc(model)}&profile_name=${enc(profile)}`);
+        await refreshSamples();
+        updateStartButton();
+        toast(S("حُذفت العينة.", "Sample deleted."), "ok");
+      } catch (err) {
+        toast(err.message, "error");
+      } finally {
+        setBusy(delBtn, false);
+      }
+    });
+  }
   return el("div", { class: "audio-row" }, [
     el("div", { class: "audio-label" }, [
       el("span", { class: "row tight", style: "gap:6px;min-width:0" }, [
@@ -1040,15 +1089,15 @@ async function uploadReferenceSamples(files) {
   updateStartButton();
 }
 
-async function analyzeReference() {
+async function analyzeReference({ silent = false } = {}) {
   const model = ui.model.value;
   const profile = profileSelection();
-  if (!model) { toast(S("اختر نموذجًا أولًا.", "Choose a model first."), "warn"); return; }
+  if (!model) { if (!silent) toast(S("اختر نموذجًا أولًا.", "Choose a model first."), "warn"); return; }
   if (!state.samples.length) {
-    toast(S("أضف عينة مرجعية واحدة على الأقل.", "Add at least one reference sample."), "warn");
+    if (!silent) toast(S("أضف عينة مرجعية واحدة على الأقل.", "Add at least one reference sample."), "warn");
     return;
   }
-  setBusy(ui.analyze, true, S("جارٍ التحليل…", "Analyzing…"));
+  setBusy(ui.analyze, true, S("جارٍ تحليل جميع الأصوات…", "Analyzing all voices…"));
   try {
     const result = await post(
       `/optimizer/analyze-reference?model_name=${enc(model)}&profile_name=${enc(profile)}`);
@@ -1057,11 +1106,12 @@ async function analyzeReference() {
     /* الملف صار موجودًا لدى الخادم — حدّث القائمتين (زر البدء يشترط ملفًا محلّلًا) */
     await refreshProfiles();
     ui.profile.value = profile;
-    await refreshSamples();
     updateStartButton();
-    toast(S("اكتمل تحليل العينات وبناء بصمة المتحدث.", "Sample analysis and speaker fingerprint completed."), "ok");
+    if (!silent) {
+      toast(S("اكتمل تحليل العينات وبناء بصمة المتحدث.", "Sample analysis and speaker fingerprint completed."), "ok");
+    }
   } catch (err) {
-    toast(err.message, "error", 9000);
+    if (!silent) toast(err.message, "error", 9000);
   } finally {
     setBusy(ui.analyze, false);
   }
@@ -1095,6 +1145,281 @@ function renderProfileStatus(result) {
 /* ============================================================
    اختيار صوت الدخل + فحص المدد
    ============================================================ */
+
+function encodeWavFile(chunks, sampleRate, filename) {
+  let totalLen = 0;
+  for (const c of chunks) totalLen += c.length;
+  const buffer = new ArrayBuffer(44 + totalLen * 2);
+  const view = new DataView(buffer);
+  const writeStr = (off, str) => {
+    for (let i = 0; i < str.length; i += 1) view.setUint8(off + i, str.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + totalLen * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, totalLen * 2, true);
+  let offset = 44;
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i += 1) {
+      const s = clamp(chunk[i], -1, 1);
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  const blob = new Blob([buffer], { type: "audio/wav" });
+  return new File([blob], filename, { type: "audio/wav" });
+}
+
+function openDirectRecordModal() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast(
+      S(
+        "يتطلب التسجيل المباشر صلاحية الميكروفون (متاح على HTTPS أو localhost).",
+        "Direct recording requires microphone access (available on HTTPS or localhost).",
+      ),
+      "error",
+    );
+    return;
+  }
+
+  const TARGET_SPEECH_S = 10.0;
+  const MIN_TOTAL_S = 4.0;
+  const FALLBACK_TOTAL_S = 22.0;
+  const HARD_MAX_S = 25.0;
+
+  let stream = null;
+  let audioCtx = null;
+  let sourceNode = null;
+  let procNode = null;
+  let gainNode = null;
+  let countdownTimer = null;
+  let phase = "ready"; // ready | counting | recording | done
+  let closed = false;
+  let pcmChunks = [];
+  let noiseSamples = [];
+  let speechThreshold = 0.015;
+  let speechSec = 0;
+  let totalSec = 0;
+  let hangoverSec = 0;
+
+  const stageBig = el("div", { class: "opt-rec-big", id: "opt-rec-big" }, [
+    S("جاهز للتسجيل", "Ready to record"),
+  ]);
+  const stageMsg = el("div", { class: "small muted", id: "opt-rec-msg" }, [
+    S(
+      "اضغط «بدء التسجيل» للعد التنازلي من 3 ثم تحدّث بشكل طبيعي — سيتوقف التسجيل تلقائيًا بعد أخذ القدر المطلوب.",
+      "Press Start Recording for a 3-second countdown, then speak naturally — capture stops automatically once enough speech is taken.",
+    ),
+  ]);
+  const stageBox = el("div", { class: "opt-rec-stage", id: "opt-rec-stage" }, [stageBig, stageMsg]);
+
+  const progressText = el("span", { class: "latin", id: "opt-rec-pct" }, ["0.0 / 10.0s"]);
+  const progressFill = el("div", { class: "fill", id: "opt-rec-progress", style: "width:0%" });
+  const meterPct = el("span", { class: "latin" }, ["0%"]);
+  const meterFill = el("div", { class: "meter-fill", id: "opt-rec-meter", style: "width:0%" });
+  const previewAudio = el("audio", { controls: true, class: "hidden", style: "width:100%" });
+
+  const startBtn = el("button", { class: "btn primary", type: "button", id: "opt-rec-start" }, [
+    icon("mic", 15), " ", S("بدء التسجيل", "Start recording"),
+  ]);
+  const cancelBtn = el("button", { class: "btn ghost", type: "button", id: "opt-rec-cancel" }, [
+    S("إلغاء", "Cancel"),
+  ]);
+
+  const content = el("div", { class: "stack" }, [
+    stageBox,
+    el("div", {}, [
+      el("div", { class: "progress-label" }, [
+        el("span", {}, [S("القدر المأخوذ للتحسين الذكي", "Captured amount for optimization")]),
+        progressText,
+      ]),
+      el("div", { class: "progress" }, [progressFill]),
+    ]),
+    el("div", { class: "meter" }, [
+      el("div", { class: "meter-label" }, [
+        el("span", {}, [S("مستوى الميكروفون المباشر", "Live microphone level")]),
+        meterPct,
+      ]),
+      el("div", { class: "meter-bar" }, [meterFill]),
+    ]),
+    previewAudio,
+    el("div", { class: "modal-actions" }, [cancelBtn, startBtn]),
+  ]);
+
+  function stopAudioNodes() {
+    if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+    if (procNode) {
+      procNode.onaudioprocess = null;
+      try { procNode.disconnect(); } catch { /* ignore */ }
+      procNode = null;
+    }
+    if (sourceNode) { try { sourceNode.disconnect(); } catch { /* ignore */ } sourceNode = null; }
+    if (gainNode) { try { gainNode.disconnect(); } catch { /* ignore */ } gainNode = null; }
+    if (audioCtx) { try { audioCtx.close(); } catch { /* ignore */ } audioCtx = null; }
+    if (stream) {
+      stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+    }
+  }
+
+  let closeModal = () => {};
+  function handleClose() {
+    closed = true;
+    stopAudioNodes();
+  }
+
+  closeModal = openModal(content, {
+    title: S("التسجيل المباشر — الصوت المراد تحويله", "Direct Recording — Audio to Convert"),
+    onClose: handleClose,
+  });
+
+  cancelBtn.addEventListener("click", () => closeModal());
+
+  function finishCapture() {
+    if (phase !== "recording" || closed) return;
+    phase = "done";
+    const sr = audioCtx?.sampleRate || 16000;
+    const chunks = pcmChunks.slice();
+    stopAudioNodes();
+
+    const file = encodeWavFile(chunks, sr, `direct_recording_${Date.now()}.wav`);
+    const previewUrl = URL.createObjectURL(file);
+    objectUrls.push(previewUrl);
+    previewAudio.src = previewUrl;
+    previewAudio.classList.remove("hidden");
+
+    stageBox.className = "opt-rec-stage done";
+    stageBig.textContent = S("تم الأخذ بنجاح", "Captured successfully");
+    stageMsg.textContent = S(
+      `تم أخذ ${speechSec.toFixed(1)} ثانية كلام (${totalSec.toFixed(1)}ث إجمالي) واعتماده لقياس وحساب التحسين الذكي.`,
+      `Captured ${speechSec.toFixed(1)}s speech (${totalSec.toFixed(1)}s total) and attached for AI optimization.`,
+    );
+    progressFill.classList.add("ok");
+    progressFill.style.width = "100%";
+    progressText.textContent = S("مكتمل (100%)", "Complete (100%)");
+
+    setInputAudio([file]);
+    toast(S("تم الأخذ بنجاح — الصوت جاهز للتحسين الذكي.", "Captured successfully — audio ready for AI optimization."), "ok");
+
+    startBtn.disabled = false;
+    startBtn.innerHTML = "";
+    startBtn.append(icon("check", 15), " ", S("اعتماد وإغلاق", "Use recording & close"));
+    startBtn.onclick = () => closeModal();
+    cancelBtn.classList.add("hidden");
+  }
+
+  startBtn.addEventListener("click", async () => {
+    if (phase !== "ready") return;
+    startBtn.disabled = true;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (err) {
+      startBtn.disabled = false;
+      toast(S(`تعذّر الوصول للميكروفون: ${err.message}`, `Microphone error: ${err.message}`), "error");
+      return;
+    }
+    if (closed) { stopAudioNodes(); return; }
+
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") {
+      try { await audioCtx.resume(); } catch { /* ignore */ }
+    }
+    sourceNode = audioCtx.createMediaStreamSource(stream);
+    procNode = audioCtx.createScriptProcessor(4096, 1, 1);
+    gainNode = audioCtx.createGain();
+    gainNode.gain.value = 0;
+
+    pcmChunks = [];
+    noiseSamples = [];
+    speechSec = 0;
+    totalSec = 0;
+    hangoverSec = 0;
+    phase = "counting";
+
+    procNode.onaudioprocess = (ev) => {
+      if (closed || phase === "done") return;
+      const input = ev.inputBuffer.getChannelData(0);
+      let sumSq = 0;
+      for (let i = 0; i < input.length; i += 1) sumSq += input[i] * input[i];
+      const rms = Math.sqrt(sumSq / input.length);
+      const level = Math.min(100, Math.round((rms / 0.12) * 100));
+      meterFill.style.width = `${level}%`;
+      meterPct.textContent = `${level}%`;
+
+      if (phase === "counting") {
+        noiseSamples.push(rms);
+        return;
+      }
+      if (phase !== "recording") return;
+
+      pcmChunks.push(new Float32Array(input));
+      const chunkSec = input.length / audioCtx.sampleRate;
+      totalSec += chunkSec;
+
+      if (rms >= speechThreshold) {
+        hangoverSec = 0.30;
+      }
+      if (rms >= speechThreshold || hangoverSec > 0) {
+        speechSec += chunkSec;
+        if (rms < speechThreshold) hangoverSec = Math.max(0, hangoverSec - chunkSec);
+      }
+
+      const pct = Math.min(100, Math.round((speechSec / TARGET_SPEECH_S) * 100));
+      progressFill.style.width = `${pct}%`;
+      progressText.textContent = `${speechSec.toFixed(1)} / ${TARGET_SPEECH_S.toFixed(0)}s (${Math.round(totalSec)}s)`;
+
+      if ((speechSec >= TARGET_SPEECH_S && totalSec >= MIN_TOTAL_S)
+          || (totalSec >= FALLBACK_TOTAL_S && speechSec >= 3.5)
+          || totalSec >= HARD_MAX_S) {
+        finishCapture();
+      }
+    };
+
+    sourceNode.connect(procNode);
+    procNode.connect(gainNode);
+    gainNode.connect(audioCtx.destination);
+
+    let remaining = 3;
+    stageBox.className = "opt-rec-stage counting";
+    stageBig.textContent = String(remaining);
+    stageMsg.textContent = S("استعد للتحدث... سيبدأ التسجيل تلقائيًا بعد العد التنازلي", "Get ready... recording starts automatically after countdown");
+
+    countdownTimer = setInterval(() => {
+      if (closed) { clearInterval(countdownTimer); return; }
+      remaining -= 1;
+      if (remaining > 0) {
+        stageBig.textContent = String(remaining);
+        return;
+      }
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+
+      if (noiseSamples.length) {
+        const sorted = noiseSamples.slice().sort((a, b) => a - b);
+        const medianNoise = sorted[Math.floor(sorted.length / 2)] || 0;
+        speechThreshold = clamp(medianNoise * 2.4, 0.012, 0.065);
+      }
+      phase = "recording";
+      stageBox.className = "opt-rec-stage recording";
+      stageBig.textContent = S("جارٍ التسجيل من الميكروفون…", "Recording from microphone…");
+      stageMsg.textContent = S(
+        "تحدّث الآن بصوت واضح حتى يكتمل القدر المطلوب للتحسين الذكي…",
+        "Speak clearly now until enough speech is captured for AI optimization…",
+      );
+    }, 1000);
+  });
+}
 
 function setInputAudio(files) {
   const list = Array.from(files || []);
@@ -1265,6 +1590,7 @@ function wireUI() {
 
   /* اختيار صوت الدخل */
   ui.inputUpload.addEventListener("click", () => ui.inputFile.click());
+  ui.inputRecord.addEventListener("click", () => openDirectRecordModal());
   ui.inputFile.addEventListener("change", () => {
     setInputAudio(ui.inputFile.files);
   });

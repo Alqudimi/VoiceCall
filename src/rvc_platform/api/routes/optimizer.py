@@ -105,8 +105,7 @@ async def upload_reference(
 @router.get("/reference-samples")
 def list_reference_samples(request: Request, model_name: str,
                            profile_name: str = "default"):
-    return {"samples": _svc(request).list_reference_samples(
-        model_name, profile_name)}
+    return _svc(request).list_reference_samples_meta(model_name, profile_name)
 
 
 @router.get("/reference-samples/audio")
@@ -115,14 +114,9 @@ def reference_sample_audio(request: Request, model_name: str,
     """Stream one stored reference sample for A/B listening in the panel."""
     import mimetypes
 
-
-    samples = _svc(request).list_reference_samples(model_name, profile_name)
-    match = next((s for s in samples if s["id"] == sample_id), None)
-    if match is None:
-        raise HTTPException(status_code=404, detail="sample not found")
-    directory = _svc(request).profiles.samples_dir(model_name, profile_name)
-    path = directory / match["file"]
-    if not path.is_file():
+    path = _svc(request).resolve_reference_sample_path(
+        model_name, profile_name, sample_id)
+    if path is None or not path.is_file():
         raise HTTPException(status_code=404, detail="sample file missing")
     media = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
     return FileResponse(path, media_type=media, filename=path.name)
@@ -131,6 +125,11 @@ def reference_sample_audio(request: Request, model_name: str,
 @router.delete("/reference-samples/{sample_id}")
 def delete_reference_sample(request: Request, sample_id: str, model_name: str,
                             profile_name: str = "default"):
+    if sample_id.startswith("ds_"):
+        raise HTTPException(
+            status_code=400,
+            detail="dataset reference samples are read-only; upload custom samples to override",
+        )
     ok = _svc(request).delete_reference_sample(model_name, profile_name,
                                                sample_id)
     if not ok:

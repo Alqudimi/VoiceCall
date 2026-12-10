@@ -242,6 +242,72 @@ class OptimizerService:
         return out
 
     # ============================================================== profiles
+    def _dataset_candidate_dirs(self, model_name: str = "") -> list[Path]:
+        """Priority-ordered directories holding the training speaker dataset."""
+        candidates: list[Path] = [
+            self.paths.root / "iraqi_voice",
+            self.paths.datasets_raw / "iraqi_voice",
+            self.paths.data / "iraqi_voice",
+        ]
+        stem = Path((model_name or "").strip()).stem
+        if stem:
+            candidates.extend([
+                self.paths.root / stem,
+                self.paths.datasets_raw / stem,
+                self.paths.data / stem,
+            ])
+            run_cfg = self.paths.runs / stem / "run_config.json"
+            if run_cfg.is_file():
+                try:
+                    import json as _json
+                    ds_path = _json.loads(
+                        run_cfg.read_text(encoding="utf-8")
+                    ).get("dataset_path")
+                    if ds_path:
+                        candidates.append(Path(str(ds_path)))
+                except Exception:
+                    pass
+        candidates.append(self.paths.runs / "iraqi_voice" / "0_gt_wavs")
+        if stem and stem != "iraqi_voice":
+            candidates.append(self.paths.runs / stem / "0_gt_wavs")
+        if self.paths.datasets_raw.is_dir():
+            for sub in sorted(self.paths.datasets_raw.iterdir()):
+                if sub.is_dir():
+                    candidates.append(sub)
+        seen: set[Path] = set()
+        unique: list[Path] = []
+        for cand in candidates:
+            try:
+                resolved = cand.resolve()
+            except OSError:
+                resolved = cand
+            if resolved not in seen:
+                seen.add(resolved)
+                unique.append(cand)
+        return unique
+
+    def default_dataset_audio_files(
+        self, model_name: str = "",
+    ) -> tuple[Path | None, list[Path]]:
+        """Discover all audio files in the default training dataset directory."""
+        from rvc_platform.infrastructure.audio.io import ALLOWED_AUDIO_SUFFIXES
+
+        for cand in self._dataset_candidate_dirs(model_name):
+            if not cand.is_dir():
+                continue
+            files = sorted(
+                (
+                    p for p in cand.rglob("*")
+                    if p.is_file()
+                    and not p.name.startswith(".")
+                    and p.suffix.lower() in ALLOWED_AUDIO_SUFFIXES
+                ),
+                key=lambda p: p.relative_to(cand).as_posix(),
+            )
+            if files:
+                return cand, files
+        return None, []
+
     def ensure_embedders(self) -> SpeakerEmbedderManager:
         if self._embedder is None:
             prefer = "auto"
@@ -264,6 +330,8 @@ class OptimizerService:
         self.ensure_embedders()
         if files is None:
             files = self.profiles.sample_files(model_name, profile_name)
+            if not files and profile_name == "default":
+                _, files = self.default_dataset_audio_files(model_name)
         if not files:
             raise ValueError(
                 f"no reference samples stored for model {model_name!r} "
@@ -300,18 +368,57 @@ class OptimizerService:
         return self.profiles.store_sample(model_name, profile_name,
                                           filename, payload)
 
-    def list_reference_samples(self, model_name: str,
-                               profile_name: str) -> list[dict[str, Any]]:
-        out = []
+    def list_reference_samples_meta(self, model_name: str,
+                                    profile_name: str) -> dict[str, Any]:
+        out: list[dict[str, Any]] = []
         for p in self.profiles.sample_files(model_name, profile_name):
             try:
                 st = p.stat()
                 out.append({"id": p.stem, "file": p.name,
                             "size_mb": round(st.st_size / (1024 * 1024), 2),
-                            "created_at": st.st_mtime})
+                            "created_at": st.st_mtime,
+                            "source": "uploaded"})
             except OSError:
                 continue
-        return out
+        if not out and profile_name == "default":
+            ds_dir, ds_files = self.default_dataset_audio_files(model_name)
+            for idx, p in enumerate(ds_files):
+                try:
+                    st = p.stat()
+                    rel = p.relative_to(ds_dir).as_posix() if ds_dir else p.name
+                    out.append({
+                        "id": f"ds_{idx}_{p.stem}"[:80],
+                        "file": rel,
+                        "size_mb": round(st.st_size / (1024 * 1024), 2),
+                        "created_at": st.st_mtime,
+                        "source": "dataset",
+                    })
+                except OSError:
+                    continue
+            return {
+                "samples": out,
+                "from_dataset": bool(out),
+                "dataset_dir": str(ds_dir) if ds_dir and out else None,
+            }
+        return {"samples": out, "from_dataset": False, "dataset_dir": None}
+
+    def list_reference_samples(self, model_name: str,
+                               profile_name: str) -> list[dict[str, Any]]:
+        return self.list_reference_samples_meta(model_name, profile_name)["samples"]
+
+    def resolve_reference_sample_path(
+        self, model_name: str, profile_name: str, sample_id: str,
+    ) -> Path | None:
+        for p in self.profiles.sample_files(model_name, profile_name):
+            if p.stem == sample_id:
+                return p
+        if profile_name == "default" and sample_id.startswith("ds_"):
+            ds_dir, ds_files = self.default_dataset_audio_files(model_name)
+            for idx, p in enumerate(ds_files):
+                sid = f"ds_{idx}_{p.stem}"[:80]
+                if sid == sample_id and p.is_file():
+                    return p
+        return None
 
     def delete_reference_sample(self, model_name: str, profile_name: str,
                                 sample_id: str) -> bool:
@@ -388,6 +495,11 @@ class OptimizerService:
             self.models.load(model_name)
         profile_name = str(config.get("profile_name") or "default")
         profile = self.profiles.load(model_name, profile_name)
+        if profile is None and profile_name == "default":
+            _, ds_files = self.default_dataset_audio_files(model_name)
+            if ds_files:
+                self.build_profile(model_name, profile_name, files=ds_files)
+                profile = self.profiles.load(model_name, profile_name)
         if profile is None:
             raise ValueError(
                 f"no reference profile {profile_name!r} for model "
