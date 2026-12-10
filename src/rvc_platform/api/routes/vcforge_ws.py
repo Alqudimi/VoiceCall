@@ -99,7 +99,7 @@ async def _pipe(client_ws: WebSocket, forge_ws) -> None:
 async def _proxy_ws(ws: WebSocket, forge_path: str) -> None:
     """قبول WS من العميل ثم جسره إلى Forge (صوت أو تليمتري)."""
     unit = _unit(ws)
-    if not unit._server_running():
+    if not await asyncio.to_thread(unit._server_running):
         await ws.close(code=4503, reason="forge server not running")
         return
     await ws.accept()

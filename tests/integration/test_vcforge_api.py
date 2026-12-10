@@ -157,3 +157,44 @@ def test_vcforge_run_all_endpoint_and_ui_button(client):
     assert "/vcforge/run-all" in js.text
     assert 'const PROXY = "/vcforge/api"' in js.text
     assert "progressBarNode" in js.text
+
+
+def test_vcforge_rest_proxy_forwards_put_body_and_forgestream_sliders(client, monkeypatch):
+    """بروكسي REST يمرّر جسم PUT/POST بشكل سليم دون TypeError/500 وصفحة البث تتضمن الأشرطة والتحكم الكامل."""
+    import httpx
+    from rvc_platform.application import vcforge_service as _vs
+
+    monkeypatch.setattr(_vs.VCForgeService, "_server_running", lambda self: True)
+    seen = {}
+
+    async def fake_send(self, request, *args, **kwargs):
+        seen["method"] = request.method
+        seen["url"] = str(request.url)
+        seen["content"] = request.content
+        return httpx.Response(
+            status_code=200,
+            headers={"content-type": "application/json", "etag": '"etag-1"'},
+            content=b'{"status":"running","snapshot":{"pitch_shift":-2,"index_ratio":0.88}}',
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_send)
+
+    resp = client.put(
+        "/api/vcforge/api/api/session",
+        json={"model_id": "m1", "pitch_shift": -2, "index_ratio": 0.88},
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("etag") == '"etag-1"'
+    assert seen["method"] == "PUT"
+    assert seen["url"].endswith("/api/session")
+    assert b'"pitch_shift": -2' in seen["content"] or b'"pitch_shift":-2' in seen["content"]
+
+    js = client.get("/static/js/pages/forgestream.js")
+    assert js.status_code == 200
+    assert 'const PROXY = "/vcforge/api"' in js.text
+    assert 'type: "range"' in js.text
+    for key in ("pitch_shift", "index_ratio", "input_gain", "noise_gate", "high_pass_filter_cutoff", "low_pass_filter_cutoff"):
+        assert key in js.text
+    assert "WavRecorder" in js.text
+    assert "fs-preset-best" in js.text
+    assert "fs-test-speaker" in js.text

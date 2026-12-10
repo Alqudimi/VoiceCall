@@ -13,6 +13,7 @@ All additive, under their own prefix (mirrors the hf/unit pattern):
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import httpx
@@ -103,7 +104,7 @@ def forge_verify(request: Request):
 
 # ---------------------------------------------------------------- proxy
 @router.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "DELETE"])
-def forge_api_proxy(request: Request, rest: str = ""):
+async def forge_api_proxy(request: Request, rest: str = ""):
     """Thin read/write proxy to the Forge REST API (single-origin UI).
 
     `rest` is the sub-path AFTER /api/vcforge/api — e.g. the request
@@ -111,21 +112,18 @@ def forge_api_proxy(request: Request, rest: str = ""):
     Query string and body are forwarded as-is.
     """
     unit = _unit(request)
-    if not unit._server_running():
+    if not await asyncio.to_thread(unit._server_running):
         raise HTTPException(status_code=502, detail="خادم Forge غير مشغّل")
     url = forge_base_url() + "/" + rest
     if request.url.query:
         url += "?" + request.url.query
-    body = request.stream
+    raw_body = await request.body() if request.method in ("POST", "PUT", "DELETE") else None
     headers = {k: v for k, v in request.headers.items()
                if k.lower() not in ("host", "content-length", "connection")}
-    upstream = httpx.Client(timeout=60.0)
     try:
-        req = upstream.build_request(request.method, url,
-                                     headers=headers,
-                                     content=body if request.method in
-                                     ("POST", "PUT", "DELETE") else None)
-        resp = upstream.send(req)
+        async with httpx.AsyncClient(timeout=60.0) as upstream:
+            req = upstream.build_request(request.method, url, headers=headers, content=raw_body)
+            resp = await upstream.send(req)
         passthrough = {k: v for k, v in resp.headers.items()
                        if k.lower() not in ("content-length", "transfer-encoding",
                                             "connection")}
